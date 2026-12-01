@@ -6,6 +6,18 @@ let navigationHistory: NavigationHistoryState[] = [];  // 네비게이션 히스
 let historyIndex = -1; // 현재 히스토리 상태를 가리키는 인덱스
 const HISTORY_STACK_LIMIT = 512;  // 히스토리 최대 크기 제한
 
+function areParamsEqual(
+    a?: NavigationHistoryState['params'],
+    b?: NavigationHistoryState['params'],
+): boolean {
+    const left = a ?? {};
+    const right = b ?? {};
+    const leftKeys = Object.keys(left) as Array<keyof NonNullable<NavigationHistoryState['params']>>;
+    const rightKeys = Object.keys(right) as Array<keyof NonNullable<NavigationHistoryState['params']>>;
+    if (leftKeys.length !== rightKeys.length) return false;
+    return leftKeys.every(key => Object.prototype.hasOwnProperty.call(right, key) && left[key] === right[key]);
+}
+
 /**
  * Pushes a new state to the navigation history.
  * If we are not at the end of the history, future states are cleared.
@@ -14,7 +26,7 @@ const HISTORY_STACK_LIMIT = 512;  // 히스토리 최대 크기 제한
 function pushToHistory(state: NavigationHistoryState): void {
     const currentState = getCurrentHistoryState();
     // 동일한 상태가 연속적으로 추가되는 것 방지
-    if (currentState && currentState.view === state.view && JSON.stringify(currentState.params || {}) === JSON.stringify(state.params || {})) {
+    if (currentState && currentState.view === state.view && areParamsEqual(currentState.params, state.params)) {
         return;
     }
 

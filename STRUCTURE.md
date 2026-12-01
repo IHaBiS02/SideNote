@@ -61,8 +61,11 @@ SideNote is a browser extension that provides a note-taking interface within the
 -   **`packages/wysiwyg-markdown/`**: The reusable Lit/ProseMirror editor npm workspace:
     -   `src/index.ts`: Public exports and idempotent registration of `<wysiwyg-markdown>`.
     -   `src/core/markdown.ts`: ProseMirror schema plus Markdown parser and serializer. It covers headings, emphasis, strikethrough, lists/tasks, soft breaks, fenced code, links, and images. Link serialization uses explicit `[text](destination)` syntax, including when the text and destination are identical. `linkifyPastedSlice()` links HTTP(S) clipboard text only; normal parsing keeps bare URLs plain so source edits survive mode switches.
-    -   `src/core/commands.ts`: Standard history, block, and inline-format commands, including empty-heading reset and the predicate used by configurable repeated-Enter suppression in empty top-level paragraphs.
-    -   `src/element/wysiwyg-markdown.ts`: Form-associated Lit custom element, ProseMirror lifecycle, source modes, node views, events, image hooks, public API, middle-/Ctrl-/Cmd-click link navigation, and directly editable code-language controls with selection-safe unfocused labels outside document content.
+    -   `src/core/commands.ts`: Standard history, block, and inline-format commands, including `insertSoftBreak`, empty-heading reset, and the predicate used by configurable repeated-Enter suppression in empty top-level paragraphs.
+    -   `src/element/wysiwyg-markdown.ts`: Form-associated Lit custom element, ProseMirror lifecycle, source modes, events, image hooks, public API, and middle-/Ctrl-/Cmd-click link navigation.
+    -   `src/element/caret-mapping.ts`: Bidirectional ProseMirror/Markdown caret position mapping and scroll centering for source/WYSIWYG transitions.
+    -   `src/element/code-block-node-view.ts`: Code-block NodeView (directly editable language controls, line-number gutter, per-block copy feedback, and ProseMirror `ignoreMutation` chrome isolation) plus cached syntax-highlight decoration plugin.
+    -   `src/element/node-views.ts`: Image NodeView (race-safe async resolution and blob URL lifecycle) and task list-item NodeView.
     -   `src/element/styles.ts`: Minimal component-owned layout and state CSS. Product styling is supplied by the host through `themeCss`.
     -   `src/extensions/registry.ts`: Extension validation, priority ordering, command merging, shortcuts, and input-rule plugins.
     -   `src/extensions/standard.ts`: Built-in Markdown input rules for headings, code blocks, quotes, lists, task items, and horizontal rules.

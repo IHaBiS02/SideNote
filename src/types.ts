@@ -33,30 +33,25 @@ export interface NoteMetadata {
   deletedAt?: number;
 }
 
-export interface Note {
+export interface ListItemBase {
   parentId?: string | null;
   deletionGroup?: string;
   id: string;
   title: string;
-  content: string;
-  settings: NoteSettings;
   metadata: NoteMetadata;
   isPinned: boolean;
   pinnedAt?: number;
   pinOrder?: number;
 }
 
+export interface Note extends ListItemBase {
+  content: string;
+  settings: NoteSettings;
+}
+
 /** Lightweight list/recycle-bin record that intentionally excludes Markdown. */
-export interface NoteSummary {
-  parentId?: string | null;
-  deletionGroup?: string;
+export interface NoteSummary extends ListItemBase {
   imageIds?: string[];
-  id: string;
-  title: string;
-  metadata: NoteMetadata;
-  isPinned: boolean;
-  pinnedAt?: number;
-  pinOrder?: number;
 }
 
 /** A summary is hydrated to a full note only after its content is requested. */
@@ -79,7 +74,7 @@ export interface NavigationHistoryState {
 }
 
 /** Folder timestamps distinguish direct edits from derived subtree activity. */
-export interface Folder extends NoteSummary {
+export interface Folder extends ListItemBase {
   kind: 'folder';
   parentId: string | null;
   ownModifiedAt: number;

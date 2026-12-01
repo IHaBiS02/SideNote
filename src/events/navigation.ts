@@ -1,6 +1,7 @@
 // Import DOM elements for navigation
 import {
   backButton,
+  folderBackButton,
   settingsBackButton,
   licenseBackButton,
   recycleBinBackButton,
@@ -10,9 +11,8 @@ import {
 
 // Import functions from other modules
 import { sortNotes } from '../notes.js';
-import { 
+import {
   showListView,
-  showEditorView,
   showSettingsView,
   showLicenseView,
   showRecycleBinView,
@@ -32,12 +32,12 @@ import {
   isGlobalSettings,
   originalNoteContent,
   setIsGlobalSettings,
+  setOriginalNoteContent,
   getLoadedNote,
   hydrateNote,
 } from '../state.js';
 
 import {
-  pushToHistory,
   moveBack,
   getCurrentHistoryState,
   getHistory,
@@ -50,17 +50,43 @@ import type { NavigationHistoryState } from '../types.js';
 
 // Save editor content if changed before navigating away
 async function saveCurrentEditorIfChanged(): Promise<void> {
-    const currentState = getCurrentHistoryState();
-    if (currentState && currentState.view === 'editor') {
-        const note = getLoadedNote(currentState.params?.noteId ?? null);
-        if (note && markdownEditor.value !== originalNoteContent) {
-            note.content = markdownEditor.value;
-            note.metadata.lastModified = Date.now();
-            sortNotes();
-            await saveNote(note);
-            renderNoteList();
-        }
+  const currentState = getCurrentHistoryState();
+  if (currentState && currentState.view === 'editor') {
+    const note = getLoadedNote(currentState.params?.noteId ?? null);
+    if (note && markdownEditor.value !== originalNoteContent) {
+      note.content = markdownEditor.value;
+      note.metadata.lastModified = Date.now();
+      sortNotes();
+      await saveNote(note);
+      setOriginalNoteContent(note.content);
+      renderNoteList();
     }
+  }
+}
+
+function syncHistoryDropdownSelection(dropdown: Element): void {
+  const currentIndex = getHistoryIndex();
+  const history = getHistory();
+  dropdown.querySelectorAll('div').forEach((item, reversedIndex) => {
+    const originalIndex = history.length - 1 - reversedIndex;
+    item.classList.toggle('current-history-item', originalIndex === currentIndex);
+  });
+}
+
+function formatHistoryItemTitle(state: NavigationHistoryState): string {
+  if (state.view === 'editor' && state.params?.noteId) {
+    const note = notes.find(n => n.id === state.params?.noteId);
+    const noteTitle = note ? note.title : 'Untitled';
+    const mode = state.params.inEditMode ? 'Edit' : 'Preview';
+    return `${mode}: ${noteTitle}`;
+  }
+  if (state.view === 'list') {
+    const folderId = state.params?.folderId;
+    return folderId
+      ? `Folder: ${folders.find(folder => folder.id === folderId)?.title ?? 'Untitled'}`
+      : 'Notes';
+  }
+  return state.view.charAt(0).toUpperCase() + state.view.slice(1);
 }
 
 // Navigate to a given state (view switching)
@@ -120,122 +146,92 @@ async function navigateToState(
 
 // Go back to previous screen
 async function goBack(): Promise<void> {
-    await saveCurrentEditorIfChanged();
+  await saveCurrentEditorIfChanged();
 
-    const previousState = moveBack();
-    if (previousState) {
-        await navigateToState(previousState);
+  const previousState = moveBack();
+  if (previousState) {
+    await navigateToState(previousState);
 
-        const existingDropdown = document.querySelector('.history-dropdown');
-        if (existingDropdown) {
-            const currentIndex = getHistoryIndex();
-            const items = existingDropdown.querySelectorAll('div');
-            const history = getHistory();
-            
-            items.forEach((item, reversedIndex) => {
-                const originalIndex = history.length - 1 - reversedIndex;
-                if (originalIndex === currentIndex) {
-                    item.classList.add('current-history-item');
-                } else {
-                    item.classList.remove('current-history-item');
-                }
-            });
-        }
+    const existingDropdown = document.querySelector('.history-dropdown');
+    if (existingDropdown) {
+      syncHistoryDropdownSelection(existingDropdown);
     }
+  }
 }
 
 function populateHistoryDropdown(dropdown: Element): void {
-    dropdown.innerHTML = ''; // Clear existing items
-    const history = getHistory();
-    const currentIndex = getHistoryIndex();
-    if (history.length === 0) {
-        dropdown.remove();
-        return;
-    }
+  dropdown.innerHTML = ''; // Clear existing items
+  const history = getHistory();
+  if (history.length === 0) {
+    dropdown.remove();
+    return;
+  }
 
-    // The history is displayed from most recent to oldest, so we reverse it for display
-    [...history].reverse().forEach((state, reversedIndex) => {
-        const originalIndex = history.length - 1 - reversedIndex;
-        const item = document.createElement('div');
-        let title = state.view;
-        if (state.view === 'editor' && state.params && state.params.noteId) {
-            const params = state.params;
-            const note = notes.find(n => n.id === params.noteId);
-            const noteTitle = note ? note.title : 'Untitled';
-            const mode = params.inEditMode ? 'Edit' : 'Preview';
-            title = `${mode}: ${noteTitle}`;
-        } else if (state.view === 'list') {
-            const folderId = state.params?.folderId;
-            title = folderId
-                ? `Folder: ${folders.find(folder => folder.id === folderId)?.title ?? 'Untitled'}`
-                : 'Notes';
-        } else {
-            // Capitalize first letter
-            title = state.view.charAt(0).toUpperCase() + state.view.slice(1);
-        }
-        item.textContent = title;
-        item.title = title;
+  // The history is displayed from most recent to oldest, so we reverse it for display
+  [...history].reverse().forEach((state, reversedIndex) => {
+    const originalIndex = history.length - 1 - reversedIndex;
+    const item = document.createElement('div');
+    const title = formatHistoryItemTitle(state);
+    item.textContent = title;
+    item.title = title;
 
-        if (originalIndex === currentIndex) {
-            item.classList.add('current-history-item');
-        }
+    item.addEventListener('click', async () => {
+      const targetState = history[originalIndex];
 
-        item.addEventListener('click', async () => {
-            const targetState = history[originalIndex];
+      await saveCurrentEditorIfChanged();
 
-            await saveCurrentEditorIfChanged();
-
-            goToHistoryState(originalIndex);
-            await navigateToState(targetState);
-            dropdown.remove();
-        });
-        dropdown.appendChild(item);
+      goToHistoryState(originalIndex);
+      await navigateToState(targetState);
+      dropdown.remove();
     });
+    dropdown.appendChild(item);
+  });
+  syncHistoryDropdownSelection(dropdown);
 }
 
 function showHistoryDropdown(_targetButton: EventTarget | null): void {
-    const history = getHistory();
-    if (history.length === 0) return;
+  const history = getHistory();
+  if (history.length === 0) return;
 
-    createDropdown({
-        className: 'history-dropdown',
-        populate: (dropdown) => populateHistoryDropdown(dropdown),
-        excludeFromClose: [],
-    });
+  createDropdown({
+    className: 'history-dropdown',
+    populate: (dropdown) => populateHistoryDropdown(dropdown),
+    excludeFromClose: [],
+  });
 }
 
 function refreshHistoryDropdown(): void {
-    const existingDropdown = document.querySelector<HTMLDivElement>('.history-dropdown');
-    if (existingDropdown) {
-        populateHistoryDropdown(existingDropdown);
-    }
+  const existingDropdown = document.querySelector<HTMLDivElement>('.history-dropdown');
+  if (existingDropdown) {
+    populateHistoryDropdown(existingDropdown);
+  }
 }
 
 // === Navigation Event Listeners ===
 
 const backButtons = [
-    backButton,
-    settingsBackButton,
-    licenseBackButton,
-    recycleBinBackButton,
-    imageManagementBackButton
+  backButton,
+  settingsBackButton,
+  licenseBackButton,
+  recycleBinBackButton,
+  imageManagementBackButton
 ];
 
 // Add event listeners to all back buttons
 function initializeNavigationEvents(): void {
-    backButtons.forEach(button => {
-        button.addEventListener('click', goBack);
-    });
+  backButtons.forEach(button => {
+    button.addEventListener('click', goBack);
+  });
 
-    // Folder left-click opens its parent; only the history menu is shared.
-    [...backButtons, document.getElementById('folder-back-button')].forEach(button => {
-        button?.addEventListener('contextmenu', (e) => {
-            e.preventDefault();
-            showHistoryDropdown(e.currentTarget);
-        });
+  // Folder left-click opens its parent; only the history menu is shared.
+  [...backButtons, folderBackButton].forEach(button => {
+    button?.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      showHistoryDropdown(e.currentTarget);
     });
+  });
 
-    document.addEventListener('historytruncated', refreshHistoryDropdown);
+  document.addEventListener('historytruncated', refreshHistoryDropdown);
 }
 
 // Export functions

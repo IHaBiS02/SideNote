@@ -105,14 +105,7 @@ function closeImageModal(): boolean {
   return true;
 }
 
-/**
- * Shows an image in a centered modal with cross-browser gesture zoom and
- * pointer panning.
- * @param {string} blobUrl The blob URL of the image to show.
- */
-function showImageModal(blobUrl: string): void {
-  closeImageModal();
-
+function createModalOverlay(): HTMLDivElement {
   const modal = document.createElement('div');
   modal.classList.add('image-preview-modal');
   modal.setAttribute('role', 'dialog');
@@ -130,7 +123,10 @@ function showImageModal(blobUrl: string): void {
   modal.style.padding = '10%';
   modal.style.overflow = 'hidden';
   modal.style.zIndex = '1000';
+  return modal;
+}
 
+function createModalImage(): HTMLImageElement {
   const modalImg = document.createElement('img');
   modalImg.alt = 'Image preview';
   modalImg.draggable = false;
@@ -143,6 +139,36 @@ function showImageModal(blobUrl: string): void {
   modalImg.style.transformOrigin = 'center center';
   modalImg.style.willChange = 'transform';
   modalImg.style.setProperty('-webkit-user-drag', 'none');
+  return modalImg;
+}
+
+function calculateFitDimensions(
+  naturalWidth: number,
+  naturalHeight: number,
+): { width: number; height: number } | null {
+  if (naturalWidth <= 0 || naturalHeight <= 0) return null;
+  const availableWidth = window.innerWidth * (1 - 2 * MODAL_PADDING_RATIO);
+  const availableHeight = window.innerHeight * (1 - 2 * MODAL_PADDING_RATIO);
+  const fitScale = Math.min(
+    availableWidth / naturalWidth,
+    availableHeight / naturalHeight,
+  );
+  return {
+    width: naturalWidth * fitScale,
+    height: naturalHeight * fitScale,
+  };
+}
+
+/**
+ * Shows an image in a centered modal with cross-browser gesture zoom and
+ * pointer panning.
+ * @param {string} blobUrl The blob URL of the image to show.
+ */
+function showImageModal(blobUrl: string): void {
+  closeImageModal();
+
+  const modal = createModalOverlay();
+  const modalImg = createModalImage();
 
   let zoom = 1;
   let offsetX = 0;
@@ -191,20 +217,19 @@ function showImageModal(blobUrl: string): void {
     offsetX = 0;
     offsetY = 0;
 
-    const naturalWidth = modalImg.naturalWidth;
-    const naturalHeight = modalImg.naturalHeight;
-    if (naturalWidth > 0 && naturalHeight > 0) {
-      const availableWidth = window.innerWidth * (1 - 2 * MODAL_PADDING_RATIO);
-      const availableHeight = window.innerHeight * (1 - 2 * MODAL_PADDING_RATIO);
-      const fitScale = Math.min(
-        availableWidth / naturalWidth,
-        availableHeight / naturalHeight,
-      );
-      modalImg.style.width = `${naturalWidth * fitScale}px`;
-      modalImg.style.height = `${naturalHeight * fitScale}px`;
+    const fit = calculateFitDimensions(modalImg.naturalWidth, modalImg.naturalHeight);
+    if (fit) {
+      modalImg.style.width = `${fit.width}px`;
+      modalImg.style.height = `${fit.height}px`;
     }
 
     applyTransform();
+  };
+
+  const stopDrag = (cursor: 'grab' | 'grabbing' = 'grab'): void => {
+    dragging = false;
+    dragPointerId = -1;
+    modalImg.style.cursor = cursor;
   };
 
   const beginDrag = (pointerId: number, point: GesturePoint): void => {
@@ -219,26 +244,25 @@ function showImageModal(blobUrl: string): void {
 
   const finishDrag = (pointerId: number): void => {
     if (!dragging || pointerId !== dragPointerId) return;
-    dragging = false;
-    dragPointerId = -1;
-    modalImg.style.cursor = 'grab';
+    stopDrag('grab');
   };
 
   const finishTouchPointer = (pointerId: number): void => {
     if (!touchPointers.has(pointerId)) return;
 
     touchPointers.delete(pointerId);
-    pinchSnapshot = null;
+    if (touchPointers.size >= 2) {
+      stopDrag('grabbing');
+      pinchSnapshot = getPinchSnapshot(touchPointers);
+      return;
+    }
 
-    const remainingPointer = touchPointers.entries().next().value as
-      | [number, GesturePoint]
-      | undefined;
-    if (remainingPointer) {
-      beginDrag(remainingPointer[0], remainingPointer[1]);
+    pinchSnapshot = null;
+    const next = touchPointers.entries().next();
+    if (!next.done) {
+      beginDrag(next.value[0], next.value[1]);
     } else {
-      dragging = false;
-      dragPointerId = -1;
-      modalImg.style.cursor = 'grab';
+      stopDrag('grab');
     }
   };
 
@@ -251,17 +275,19 @@ function showImageModal(blobUrl: string): void {
     event.preventDefault();
 
     const point = { x: event.clientX, y: event.clientY };
-    modalImg.setPointerCapture?.(event.pointerId);
+    try {
+      modalImg.setPointerCapture?.(event.pointerId);
+    } catch {
+      // Ignore synthetic or already-released pointer IDs.
+    }
 
     if (event.pointerType === 'touch') {
       touchPointers.set(event.pointerId, point);
       if (touchPointers.size === 1) {
         beginDrag(event.pointerId, point);
       } else {
-        dragging = false;
-        dragPointerId = -1;
+        stopDrag('grabbing');
         pinchSnapshot = getPinchSnapshot(touchPointers);
-        modalImg.style.cursor = 'grabbing';
       }
       return;
     }

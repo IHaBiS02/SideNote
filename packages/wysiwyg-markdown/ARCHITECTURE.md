@@ -42,6 +42,9 @@ packages/wysiwyg-markdown/
 │  │  └─ commands.ts                # standard command implementations
 │  ├─ element/
 │  │  ├─ wysiwyg-markdown.ts        # Lit/ProseMirror Web Component
+│  │  ├─ caret-mapping.ts           # source/WYSIWYG caret mapping & scroll centering
+│  │  ├─ code-block-node-view.ts    # code-block chrome, copy feedback & cached highlight plugin
+│  │  ├─ node-views.ts              # image and task list-item NodeViews
 │  │  └─ styles.ts                  # minimal component-owned CSS
 │  └─ extensions/
 │     ├─ registry.ts                # extension ordering and plugin assembly
@@ -240,16 +243,17 @@ cell grid, in its base stylesheet.
 
 ## Code blocks
 
-The editor's code-block node view keeps editable code separate from non-editable
-UI. The optional header shows language and copy controls. Multi-line blocks get
-a generated line-number gutter; single-line blocks omit the gutter. Syntax
-highlighting uses decorations instead of replacing editable DOM, so copy,
-selection, undo, and serialization continue to operate on plain code text.
-The component keeps explicit idle/success/error copy state keyed by document
-position, outside individual node-view DOM instances. Successful copies display
-`✓` for one second before restoring the copy icon, failures briefly display
-`!`, and replacement node views recover the active feedback instead of clearing
-it early.
+The editor's code-block node view (`element/code-block-node-view.ts`) keeps
+editable code separate from non-editable UI. The optional header shows language
+and copy controls. Multi-line blocks get a generated line-number gutter;
+single-line blocks omit the gutter. Syntax highlighting uses decorations cached
+in plugin state (recomputed only when the document or `codeHighlighter` changes)
+instead of replacing editable DOM, so copy, selection, undo, and serialization
+continue to operate on plain code text. Each code-block node view ignores
+non-content chrome mutations through `ignoreMutation` and tracks its own
+idle/success/error copy feedback timer (cleaned up on destroy). Successful
+copies display `✓` for one second before restoring the copy icon, and failures
+briefly display `!`.
 
 ## Build and packaging
 

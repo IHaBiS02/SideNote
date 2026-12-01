@@ -1,54 +1,57 @@
 // Import required DOM elements
 import {
   noteList,
+  newNoteButton,
+  folderHeader,
+  folderBackButton,
+  notesListTitle,
+  folderPath,
+  folderStatus,
   markdownEditor,
   editorTitle
 } from '../dom.js';
 
 // Import required functions from other modules
+import { getNote } from '../database/index.js';
 import {
-  getNote,
-} from '../database/index.js';
-import { createFolder, renameFolder, toggleItemPin, trashItem, reorderItems, moveItems, visibleItems, currentTree } from '../folders.js';
+  createFolder,
+  renameFolder,
+  toggleItemPin,
+  trashItem,
+  reorderItems,
+  moveItems,
+  visibleItems,
+  currentTree,
+} from '../folders.js';
 import { isFolder, planMove } from '../folder-model.js';
-import { currentFolderId, setCurrentFolderId, folders } from '../state.js';
-import { createDropdown, positionDropdownNearButton } from '../ui-helpers.js';
-import type { ListItem } from '../types.js';
+import { createDropdown, positionDropdownNearButton, startInlineTitleEdit } from '../ui-helpers.js';
+import { createPinnedNoteDragController } from './pinned-note-drag.js';
+import type { PinnedNoteDragController } from './pinned-note-drag.js';
 import {
-  createPinnedNoteDragController,
-} from './pinned-note-drag.js';
-import type {
-  PinnedNoteDragController,
-} from './pinned-note-drag.js';
-
-import { 
   applyFontSize,
   applyLineHeightSettings,
   isCodeBlockHeaderEnabled,
   normalizeGlobalSettings,
   resolveEffectiveSettings,
   updateLegacyLineBreakControls,
-  updateTildeReplacementButton 
+  updateTildeReplacementButton
 } from '../settings.js';
-
 import { pushToHistory } from '../history.js';
-
-// Import state from state module
-import { 
-  notes, 
+import {
+  notes,
+  folders,
   globalSettings,
-  activeNoteId, 
+  currentFolderId,
+  setCurrentFolderId,
   setActiveNoteId,
   hydrateNote,
   setOriginalNoteContent,
   setIsPreview
 } from '../state.js';
 import { isLoadedNote } from '../note-summary.js';
-import type { NoteListEntry } from '../types.js';
-
-// Import view manager functions
 import { showEditorView, showListView } from './view-manager.js';
 import { applyEditorDisplayMode } from './editor-mode.js';
+import type { Folder, ListItem } from '../types.js';
 
 /**
  * Renders the list of notes.
@@ -62,26 +65,49 @@ let anchorId: string | null = null;
 let selectionParent: string | null = null;
 let busy = false;
 
-function clearSelection(): void { selectedIds.clear(); anchorId = null; }
+function getActiveCurrentFolder(): Folder | undefined {
+  if (!currentFolderId) return undefined;
+  return folders.find(item => item.id === currentFolderId && !item.metadata.deletedAt);
+}
+
+function clearSelection(): void {
+  selectedIds.clear();
+  anchorId = null;
+}
+
 function paintSelection(): void {
   for (const row of noteList.querySelectorAll<HTMLElement>('li[data-note-id]')) {
-    const selected = selectedIds.has(row.dataset.noteId!);
+    const noteId = row.dataset.noteId;
+    const selected = Boolean(noteId && selectedIds.has(noteId));
     row.classList.toggle('item-selected', selected);
     row.setAttribute('aria-selected', String(selected));
   }
-  const status = document.getElementById('folder-status');
-  if (status) status.textContent = selectedIds.size ? `${selectedIds.size} selected` : '';
+  if (folderStatus) {
+    folderStatus.textContent = selectedIds.size ? `${selectedIds.size} selected` : '';
+  }
 }
+
 async function runListAction(action: () => Promise<void>): Promise<void> {
   if (busy) return;
   busy = true;
-  try { await action(); clearSelection(); }
-  catch (error) { console.error(error); alert(error instanceof Error ? error.message : 'Could not update items'); }
-  finally { busy = false; renderNoteList(); }
+  try {
+    await action();
+    clearSelection();
+  } catch (error) {
+    console.error(error);
+    alert(error instanceof Error ? error.message : 'Could not update items');
+  } finally {
+    busy = false;
+    renderNoteList();
+  }
 }
+
 function openFolder(id: string | null): void {
-  clearSelection(); setCurrentFolderId(id); showListView();
+  clearSelection();
+  setCurrentFolderId(id);
+  showListView();
 }
+
 function createNoteListItem(note: ListItem): HTMLLIElement {
   const li = document.createElement('li');
   li.dataset.noteId = note.id;
@@ -89,11 +115,15 @@ function createNoteListItem(note: ListItem): HTMLLIElement {
   li.dataset.pinned = String(note.isPinned);
   li.tabIndex = 0;
   li.setAttribute('role', 'option');
-  li.title = note.isPinned ? 'Hold and drag to reorder or move into a pinned folder' : 'Hold and drag into an unpinned folder';
+  li.title = note.isPinned
+    ? 'Hold and drag to reorder or move into a pinned folder'
+    : 'Hold and drag into an unpinned folder';
+
   const titleSpan = document.createElement('span');
   titleSpan.className = 'item-title';
   titleSpan.textContent = `${isFolder(note) ? '📁 ' : ''}${note.title}`;
   li.appendChild(titleSpan);
+
   const controls = document.createElement('div');
   controls.className = 'button-container';
   for (const [className, label, text] of [
@@ -101,167 +131,242 @@ function createNoteListItem(note: ListItem): HTMLLIElement {
     ['delete-note-icon', isFolder(note) ? 'Delete Folder and Contents' : 'Delete Note', '🗑️'],
   ]) {
     const button = document.createElement('button');
-    button.className = className; button.title = label; button.setAttribute('aria-label', label);
-    button.textContent = text; controls.appendChild(button);
+    button.className = className;
+    button.title = label;
+    button.setAttribute('aria-label', label);
+    button.textContent = text;
+    controls.appendChild(button);
   }
   li.appendChild(controls);
   return li;
 }
 
 function editFolderTitle(): void {
-  const heading = document.getElementById('notes-list-title');
-  const folder = folders.find(item => item.id === currentFolderId && !item.metadata.deletedAt);
+  const heading = notesListTitle;
+  const folder = getActiveCurrentFolder();
   if (!heading || !folder || busy) return;
-  clearSelection(); paintSelection();
-  const input = document.createElement('input');
-  input.type = 'text';
-  input.id = 'folder-title-input';
-  input.className = 'title-input';
-  input.setAttribute('aria-label', 'Folder name');
-  input.value = folder.title;
-  let finished = false;
-  const finish = (): void => {
-    if (finished) return;
-    finished = true;
-    const name = input.value.trim();
-    heading.textContent = folder.title;
-    input.replaceWith(heading);
-    if (name && name !== folder.title) void runListAction(() => renameFolder(folder.id, name));
-  };
-  input.addEventListener('keydown', event => {
-    if (event.isComposing) return;
-    if (event.key === 'Enter' || event.key === 'Escape') {
-      event.preventDefault();
-      event.stopPropagation();
-      finish();
-    }
+  clearSelection();
+  paintSelection();
+
+  startInlineTitleEdit({
+    heading,
+    initialValue: folder.title,
+    inputId: 'folder-title-input',
+    ariaLabel: 'Folder name',
+    selectAll: true,
+    onCommit: (rawValue, input) => {
+      const name = rawValue.trim();
+      heading.textContent = folder.title;
+      input.replaceWith(heading);
+      if (name && name !== folder.title) {
+        void runListAction(() => renameFolder(folder.id, name));
+      }
+    },
   });
-  input.addEventListener('blur', finish);
-  heading.replaceWith(input);
-  input.focus();
-  input.select();
 }
 
-function initializeNoteListClickDelegation(): void {
-  if (noteListClickInitialized) return;
-  noteListClickInitialized = true;
-  document.getElementById('notes-list-title')?.addEventListener('dblclick', editFolderTitle);
-  noteList.setAttribute('role', 'listbox');
-  noteList.setAttribute('aria-multiselectable', 'true');
-  noteList.setAttribute('aria-label', 'Notes and folders');
-  document.getElementById('folder-back-button')?.addEventListener('click', () => {
-    if (!busy) openFolder(folders.find(f => f.id === currentFolderId)?.parentId ?? null);
-  });
-  document.getElementById('new-note-button')?.addEventListener('contextmenu', event => {
-    event.preventDefault();
-    const dropdown = createDropdown({ className: 'folder-create-menu', populate: menu => {
+function handleCreateFolderContextMenu(event: MouseEvent): void {
+  event.preventDefault();
+  const dropdown = createDropdown({
+    className: 'folder-create-menu',
+    populate: (menu) => {
       menu.classList.add('action-dropdown');
       const item = document.createElement('div');
       item.textContent = 'Create Folder';
       item.tabIndex = 0;
       item.setAttribute('role', 'button');
-      item.addEventListener('click', event => {
-        event.stopPropagation();
+      item.addEventListener('click', (clickEvent) => {
+        clickEvent.stopPropagation();
         menu.remove();
         void runListAction(async () => openFolder(await createFolder('New Folder')));
       });
-      item.addEventListener('keydown', event => {
-        if (event.key === 'Enter' || event.key === ' ') {
-          event.preventDefault(); item.click();
+      item.addEventListener('keydown', (keyEvent) => {
+        if (keyEvent.key === 'Enter' || keyEvent.key === ' ') {
+          keyEvent.preventDefault();
+          item.click();
         }
       });
       menu.appendChild(item);
-    } });
-    if (dropdown) positionDropdownNearButton(dropdown, event.currentTarget as HTMLButtonElement);
+    },
   });
-  noteList.addEventListener('keydown', event => {
-    if ((event.key === 'Enter' || event.key === ' ') && event.target instanceof HTMLElement && event.target.matches('li[data-note-id]')) {
-      event.preventDefault(); event.target.click();
+  if (dropdown) {
+    positionDropdownNearButton(dropdown, newNoteButton);
+  }
+}
+
+function handleSelectionClick(
+  event: MouseEvent,
+  items: readonly ListItem[],
+  item: ListItem,
+): void {
+  const first = items.find(entry => selectedIds.has(entry.id));
+  if (first && first.isPinned !== item.isPinned) return;
+
+  if (event.shiftKey && anchorId) {
+    const start = items.findIndex(entry => entry.id === anchorId);
+    const end = items.indexOf(item);
+    if (start >= 0) {
+      const range = items.slice(Math.min(start, end), Math.max(start, end) + 1);
+      for (const entry of range) {
+        if (entry.isPinned === item.isPinned) selectedIds.add(entry.id);
+      }
+    }
+  } else {
+    if (selectedIds.has(item.id)) selectedIds.delete(item.id);
+    else selectedIds.add(item.id);
+    anchorId = item.id;
+  }
+
+  if (!selectedIds.size) anchorId = null;
+  paintSelection();
+}
+
+async function handleNoteListClick(event: MouseEvent): Promise<void> {
+  if (busy || !(event.target instanceof Element)) return;
+  const row = event.target.closest<HTMLElement>('li[data-note-id]');
+  const items = visibleItems();
+  const item = items.find(entry => entry.id === row?.dataset.noteId);
+  if (!item) return;
+
+  if (event.ctrlKey || event.metaKey || event.shiftKey) {
+    handleSelectionClick(event, items, item);
+    return;
+  }
+  if (event.target.closest('.pin-note-icon')) {
+    await runListAction(() => toggleItemPin(item.id));
+    return;
+  }
+  if (event.target.closest('.delete-note-icon')) {
+    await runListAction(() => trashItem(item.id));
+    return;
+  }
+
+  clearSelection();
+  paintSelection();
+  if (isFolder(item)) openFolder(item.id);
+  else await openNote(item.id);
+}
+
+function initializeNoteListClickDelegation(): void {
+  if (noteListClickInitialized) return;
+  noteListClickInitialized = true;
+
+  notesListTitle?.addEventListener('dblclick', editFolderTitle);
+  noteList.setAttribute('role', 'listbox');
+  noteList.setAttribute('aria-multiselectable', 'true');
+  noteList.setAttribute('aria-label', 'Notes and folders');
+
+  folderBackButton?.addEventListener('click', () => {
+    if (!busy) {
+      openFolder(folders.find(f => f.id === currentFolderId)?.parentId ?? null);
     }
   });
-  document.addEventListener('keydown', event => {
+  newNoteButton?.addEventListener('contextmenu', handleCreateFolderContextMenu);
+
+  noteList.addEventListener('keydown', (event) => {
+    if (
+      (event.key === 'Enter' || event.key === ' ')
+      && event.target instanceof HTMLElement
+      && event.target.matches('li[data-note-id]')
+    ) {
+      event.preventDefault();
+      event.target.click();
+    }
+  });
+  document.addEventListener('keydown', (event) => {
     if (event.key === 'Escape' && selectedIds.size) {
-      event.preventDefault(); event.stopImmediatePropagation(); clearSelection(); paintSelection();
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      clearSelection();
+      paintSelection();
     }
   }, true);
-  noteList.addEventListener('click', async event => {
-    if (busy || !(event.target instanceof Element)) return;
-    const row = event.target.closest<HTMLElement>('li[data-note-id]');
-    const item = visibleItems().find(i => i.id === row?.dataset.noteId);
-    if (!item) return;
-    if (event.ctrlKey || event.metaKey || event.shiftKey) {
-      const items = visibleItems();
-      const first = items.find(i => selectedIds.has(i.id));
-      if (first && first.isPinned !== item.isPinned) return;
-      if (event.shiftKey && anchorId) {
-        const start = items.findIndex(i => i.id === anchorId);
-        const end = items.indexOf(item);
-        if (start >= 0) for (const entry of items.slice(Math.min(start, end), Math.max(start, end) + 1)) {
-          if (entry.isPinned === item.isPinned) selectedIds.add(entry.id);
-        }
-      } else {
-        if (selectedIds.has(item.id)) selectedIds.delete(item.id);
-        else selectedIds.add(item.id);
-        anchorId = item.id;
-      }
-      if (!selectedIds.size) anchorId = null;
-      paintSelection(); return;
-    }
-    if (event.target.closest('.pin-note-icon')) { await runListAction(() => toggleItemPin(item.id)); return; }
-    if (event.target.closest('.delete-note-icon')) { await runListAction(() => trashItem(item.id)); return; }
-    clearSelection(); paintSelection();
-    if (isFolder(item)) openFolder(item.id);
-    else await openNote(item.id);
-  });
+  noteList.addEventListener('click', handleNoteListClick);
+}
+
+function buildFolderPath(): string[] {
+  const path: string[] = [];
+  const folderById = new Map(folders.map(item => [item.id, item]));
+  let current = currentFolderId ? folderById.get(currentFolderId) : undefined;
+  const seen = new Set<string>();
+  while (current && !seen.has(current.id)) {
+    seen.add(current.id);
+    path.unshift(current.title);
+    current = current.parentId ? folderById.get(current.parentId) : undefined;
+  }
+  return path;
+}
+
+function updateFolderHeader(): void {
+  if (folderBackButton) {
+    folderBackButton.hidden = currentFolderId === null;
+  }
+  const path = buildFolderPath();
+  if (notesListTitle) {
+    notesListTitle.classList.toggle('folder-title', currentFolderId !== null);
+    notesListTitle.textContent = path.at(-1) ?? 'Notes';
+    notesListTitle.title = currentFolderId ? 'Double-click to rename folder' : 'Notes';
+  }
+  if (folderPath) {
+    folderPath.textContent = path.length ? ['Notes', ...path].join(' / ') : '';
+    folderPath.title = folderPath.textContent;
+    folderPath.hidden = !path.length;
+  }
 }
 
 function renderNoteList(): void {
   initializeNoteListClickDelegation();
   pinnedNoteDragController?.destroy();
   pinnedNoteDragController = null;
-  if (currentFolderId && !folders.some(f => f.id === currentFolderId && !f.metadata.deletedAt)) setCurrentFolderId(null);
-  if (selectionParent !== currentFolderId) { clearSelection(); selectionParent = currentFolderId; }
+
+  if (currentFolderId && !getActiveCurrentFolder()) {
+    setCurrentFolderId(null);
+  }
+  if (selectionParent !== currentFolderId) {
+    clearSelection();
+    selectionParent = currentFolderId;
+  }
+
   const items = visibleItems();
-  for (const id of selectedIds) if (!items.some(i => i.id === id)) selectedIds.delete(id);
+  const visibleIdSet = new Set(items.map(item => item.id));
+  for (const id of selectedIds) {
+    if (!visibleIdSet.has(id)) selectedIds.delete(id);
+  }
+
   const fragment = document.createDocumentFragment();
   items.forEach(item => fragment.appendChild(createNoteListItem(item)));
   noteList.replaceChildren(fragment);
-  const back = document.getElementById('folder-back-button');
-  if (back) back.hidden = currentFolderId === null;
-  const heading = document.getElementById('notes-list-title');
-  const path: string[] = [];
-  let folder = folders.find(f => f.id === currentFolderId);
-  const seen = new Set<string>();
-  while (folder && !seen.has(folder.id)) {
-    seen.add(folder.id); path.unshift(folder.title); folder = folders.find(f => f.id === folder!.parentId);
-  }
-  if (heading) {
-    heading.classList.toggle('folder-title', currentFolderId !== null);
-    heading.textContent = path.at(-1) ?? 'Notes';
-    heading.title = currentFolderId ? 'Double-click to rename folder' : 'Notes';
-  }
-  const breadcrumb = document.getElementById('folder-path');
-  if (breadcrumb) {
-    breadcrumb.textContent = path.length ? ['Notes', ...path].join(' / ') : '';
-    breadcrumb.title = breadcrumb.textContent;
-    breadcrumb.hidden = !path.length;
-  }
+
+  updateFolderHeader();
   paintSelection();
-  pinnedNoteDragController = createPinnedNoteDragController(noteList,
-    ids => runListAction(() => reorderItems(ids)), {
+
+  pinnedNoteDragController = createPinnedNoteDragController(
+    noteList,
+    ids => runListAction(() => reorderItems(ids)),
+    {
       longPressDelayMs: normalizeGlobalSettings(globalSettings).pinnedNoteDragDelayMs,
-      getDragIds: id => {
+      getDragIds: (id) => {
         if (busy) return [];
-        if (!selectedIds.has(id)) { clearSelection(); selectedIds.add(id); anchorId = id; paintSelection(); }
+        if (!selectedIds.has(id)) {
+          clearSelection();
+          selectedIds.add(id);
+          anchorId = id;
+          paintSelection();
+        }
         return items.filter(i => selectedIds.has(i.id)).map(i => i.id);
       },
-      upTarget: currentFolderId ? document.getElementById('folder-header') : null,
+      upTarget: currentFolderId ? folderHeader : null,
       canDrop: (ids, target) => {
-        try { planMove(structuredClone(currentTree()), ids, currentFolderId, target); return true; }
-        catch { return false; }
+        try {
+          planMove(structuredClone(currentTree()), ids, currentFolderId, target);
+          return true;
+        } catch {
+          return false;
+        }
       },
       onDrop: (ids, target) => runListAction(() => moveItems(ids, target)),
-    });
+    },
+  );
 }
 
 /**

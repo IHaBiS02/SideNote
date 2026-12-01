@@ -19,11 +19,21 @@ function createNoteSummary(note: Note): NoteSummary {
   };
 }
 
-function isLoadedNote(note: NoteListEntry | undefined | null): note is Note {
-  return Boolean(
-    note
-    && typeof (note as Partial<Note>).content === 'string',
-  );
+function mergeNoteSummary(note: Note, summary: NoteSummary): Note {
+  const { imageIds: _ignoredImageIds, ...summaryFields } = summary;
+  const merged: Note = {
+    ...note,
+    ...summaryFields,
+    metadata: { ...summary.metadata },
+  };
+  if (summary.pinOrder === undefined) delete merged.pinOrder;
+  if (summary.pinnedAt === undefined) delete merged.pinnedAt;
+  if (summary.deletionGroup === undefined) delete merged.deletionGroup;
+  return merged;
 }
 
-export { createNoteSummary, isLoadedNote };
+function isLoadedNote(note: NoteListEntry | undefined | null): note is Note {
+  return Boolean(note && 'content' in note && typeof note.content === 'string');
+}
+
+export { createNoteSummary, mergeNoteSummary, isLoadedNote };

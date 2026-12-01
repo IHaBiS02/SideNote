@@ -36,17 +36,38 @@ async function getImage(id: string): Promise<Blob | null> {
   return null;
 }
 
+function setImageDeletedAt(id: string, deletedAt: number | null): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const database = getDB();
+    if (!database) {
+      reject(new Error('DB not initialized'));
+      return;
+    }
+
+    const transaction = database.transaction('images', 'readwrite');
+    const store = transaction.objectStore('images');
+    const getRequest = store.get(id) as IDBRequest<StoredImage | undefined>;
+    getRequest.onsuccess = () => {
+      const imageObject = getRequest.result;
+      if (imageObject) {
+        imageObject.deletedAt = deletedAt;
+        store.put(imageObject);
+      }
+    };
+    getRequest.onerror = () => reject(getRequest.error);
+    transaction.oncomplete = () => resolve();
+    transaction.onerror = () => reject(transaction.error);
+    transaction.onabort = () => reject(transaction.error ?? new Error('Transaction aborted'));
+  });
+}
+
 /**
  * Marks an image as deleted in the database.
  * @param {string} id The ID of the image to delete.
  * @returns {Promise<void>} A promise that resolves when the image is marked as deleted.
  */
-async function deleteImage(id: string): Promise<void> {
-  const imageObject = await _getImageObject(id);
-  if (imageObject) {
-    imageObject.deletedAt = Date.now();
-    await dbTransaction('images', 'readwrite', (store) => store.put(imageObject));
-  }
+function deleteImage(id: string): Promise<void> {
+  return setImageDeletedAt(id, Date.now());
 }
 
 /**
@@ -54,12 +75,8 @@ async function deleteImage(id: string): Promise<void> {
  * @param {string} id The ID of the image to restore.
  * @returns {Promise<void>} A promise that resolves when the image is restored.
  */
-async function restoreImage(id: string): Promise<void> {
-  const imageObject = await _getImageObject(id);
-  if (imageObject) {
-    imageObject.deletedAt = null;
-    await dbTransaction('images', 'readwrite', (store) => store.put(imageObject));
-  }
+function restoreImage(id: string): Promise<void> {
+  return setImageDeletedAt(id, null);
 }
 
 /**
@@ -69,6 +86,29 @@ async function restoreImage(id: string): Promise<void> {
  */
 function deleteImagePermanently(id: string): Promise<undefined> {
   return dbTransaction('images', 'readwrite', (store) => store.delete(id));
+}
+
+/**
+ * Permanently deletes multiple images in a single database transaction.
+ */
+function deleteImagesPermanently(ids: readonly string[]): Promise<void> {
+  if (!ids.length) return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    const database = getDB();
+    if (!database) {
+      reject(new Error('DB not initialized'));
+      return;
+    }
+
+    const transaction = database.transaction('images', 'readwrite');
+    const store = transaction.objectStore('images');
+    for (const id of ids) {
+      store.delete(id);
+    }
+    transaction.oncomplete = () => resolve();
+    transaction.onerror = () => reject(transaction.error);
+    transaction.onabort = () => reject(transaction.error ?? new Error('Transaction aborted'));
+  });
 }
 
 /**
@@ -120,6 +160,7 @@ export {
   deleteImage,
   restoreImage,
   deleteImagePermanently,
+  deleteImagesPermanently,
   getAllImageObjectsFromDB,
   getDeletedImageIdsFromDB,
 };

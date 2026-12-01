@@ -1,10 +1,10 @@
 import {
   InputRule,
+  inputRules,
   textblockTypeInputRule,
   wrappingInputRule,
 } from 'prosemirror-inputrules';
 import type { Plugin } from 'prosemirror-state';
-import { inputRules } from 'prosemirror-inputrules';
 import { markdownSchema } from '../core/markdown';
 
 export function createStandardInputRules(): Plugin {

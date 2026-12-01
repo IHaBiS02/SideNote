@@ -33,20 +33,7 @@ function initDB(): Promise<IDBDatabase> {
         database.createObjectStore('notes', { keyPath: 'id' });
       }
       if (!database.objectStoreNames.contains('noteSummaries')) {
-        const summaries = database.createObjectStore('noteSummaries', {
-          keyPath: 'id',
-        });
-        const notesStore = request.transaction?.objectStore('notes');
-        if (notesStore) {
-          const cursorRequest = notesStore.openCursor();
-          cursorRequest.onsuccess = () => {
-            const cursor = cursorRequest.result;
-            if (!cursor) return;
-            const note = cursor.value as Note;
-            summaries.put(createNoteSummary(note));
-            cursor.continue();
-          };
-        }
+        database.createObjectStore('noteSummaries', { keyPath: 'id' });
       }
       if (event.oldVersion < 5) {
         const transaction = request.transaction!;
@@ -118,8 +105,14 @@ function dbTransaction<T>(
     const transaction = db.transaction([storeName], mode);
     const store = transaction.objectStore(storeName);
     const request = operation(store);
-    request.onsuccess = () => resolve(request.result);
+    let result!: T;
+    request.onsuccess = () => {
+      result = request.result;
+    };
     request.onerror = () => reject(request.error);
+    transaction.oncomplete = () => resolve(result);
+    transaction.onerror = () => reject(transaction.error);
+    transaction.onabort = () => reject(transaction.error ?? new Error('Transaction aborted'));
   });
 }
 

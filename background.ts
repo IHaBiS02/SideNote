@@ -9,9 +9,11 @@ interface ChromeSidePanelApi {
   open(options: { windowId?: number }): Promise<void>;
 }
 
+const EXECUTE_ACTION_COMMAND = '_execute_action';
+const EXECUTE_SIDEBAR_ACTION_COMMAND = '_execute_sidebar_action';
 const activationCommandNames = new Set([
-  '_execute_action',
-  '_execute_sidebar_action',
+  EXECUTE_ACTION_COMMAND,
+  EXECUTE_SIDEBAR_ACTION_COMMAND,
 ]);
 const shortcutSetupPopup = {
   url: 'shortcut-setup.html',
@@ -55,13 +57,17 @@ browser.runtime.onInstalled.addListener((details) => {
 });
 
 browser.commands.onCommand.addListener((command, tab) => {
-  if (command === '_execute_action') {
+  if (command === EXECUTE_ACTION_COMMAND) {
     if (extensionBrowser.sidePanel) {
-      extensionBrowser.sidePanel.open({ windowId: tab?.windowId });
+      extensionBrowser.sidePanel
+        .open({ windowId: tab?.windowId })
+        .catch((error) => console.error('Failed to open side panel:', error));
     }
-  } else if (command === '_execute_sidebar_action') {
+  } else if (command === EXECUTE_SIDEBAR_ACTION_COMMAND) {
     if (browser.sidebarAction) {
-      browser.sidebarAction.toggle();
+      Promise.resolve(browser.sidebarAction.toggle()).catch((error) =>
+        console.error('Failed to toggle sidebar:', error),
+      );
     }
   }
 });

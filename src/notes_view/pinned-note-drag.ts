@@ -4,6 +4,9 @@ const DEFAULT_MOVE_TOLERANCE_PX = 8;
 const DEFAULT_DROP_HYSTERESIS_PX = 10;
 const SUPPRESS_CLICK_DURATION_MS = 600;
 const FLOATING_HORIZONTAL_INSET_PX = 8;
+const FOLDER_DROP_INSET_RATIO = 0.2;
+const AUTO_SCROLL_EDGE_PX = 35;
+const AUTO_SCROLL_STEP_PX = 12;
 
 type ItemDrop = { folderId: string } | { up: true };
 let globalSuppressClickUntil = 0;
@@ -30,14 +33,13 @@ interface DragCandidate {
 interface ActiveDrag {
   item: HTMLLIElement;
   placeholder: HTMLLIElement;
-  originalNextSibling: ChildNode | null;
-  noteId: string;
   pointerId: number;
   grabOffsetY: number;
   dropIndex: number;
   dropBoundariesY: number[];
   initialScrollTop: number;
   ids: string[];
+  idSet: Set<string>;
   originalItems: HTMLLIElement[];
   dropTarget?: ItemDrop | null;
   invalidTarget?: boolean;
@@ -51,14 +53,12 @@ type ReorderPinnedNotes = (
   orderedNoteIds: string[],
 ) => void | Promise<void>;
 
-function findPinnedNoteItem(
+function findListItem(
   list: HTMLElement,
   target: EventTarget | null,
 ): HTMLLIElement | null {
   if (!(target instanceof Element)) return null;
-  const item = target.closest<HTMLLIElement>(
-    'li[data-note-id]',
-  );
+  const item = target.closest<HTMLLIElement>('li[data-note-id]');
   return item && list.contains(item) ? item : null;
 }
 
@@ -97,7 +97,10 @@ function movePinnedPlaceholderAtPointer(
 
   const otherPinnedItems = Array.from(
     list.querySelectorAll<HTMLLIElement>('li[data-pinned="true"]'),
-  ).filter(candidate => !drag.ids.includes(candidate.dataset.noteId!));
+  ).filter((candidate) => {
+    const id = candidate.dataset.noteId;
+    return !id || !drag.idSet.has(id);
+  });
   const insertBefore = otherPinnedItems[nextDropIndex];
 
   if (insertBefore) {
@@ -118,6 +121,14 @@ function clearFloatingStyles(item: HTMLLIElement): void {
   item.style.removeProperty('height');
 }
 
+function autoScrollList(list: HTMLElement, clientY: number, bounds: DOMRect): void {
+  if (clientY > bounds.bottom - AUTO_SCROLL_EDGE_PX) {
+    list.scrollTop += AUTO_SCROLL_STEP_PX;
+  } else if (clientY < bounds.top + AUTO_SCROLL_EDGE_PX) {
+    list.scrollTop -= AUTO_SCROLL_STEP_PX;
+  }
+}
+
 /**
  * Adds long-press pointer reordering to the pinned section of a note list.
  */
@@ -135,8 +146,25 @@ function createPinnedNoteDragController(
   let highlighted: HTMLElement | null = null;
   let candidate: DragCandidate | null = null;
   let activeDrag: ActiveDrag | null = null;
-  let suppressedClickNoteId: string | null = null;
   let suppressClickUntil = 0;
+
+  const clearHighlight = (): void => {
+    highlighted?.classList.remove('folder-drop-target', 'folder-drop-invalid');
+    highlighted = null;
+  };
+
+  const armClickSuppression = (): void => {
+    suppressClickUntil = Date.now() + SUPPRESS_CLICK_DURATION_MS;
+    globalSuppressClickUntil = suppressClickUntil;
+  };
+
+  const restoreOriginalOrder = (items: readonly HTMLLIElement[], onlyConnected = false): void => {
+    for (const item of items) {
+      if (!onlyConnected || item.isConnected) {
+        list.appendChild(item);
+      }
+    }
+  };
 
   const clearCandidate = (): void => {
     if (!candidate) return;
@@ -155,8 +183,7 @@ function createPinnedNoteDragController(
   };
 
   const cleanUpActiveDrag = (drag: ActiveDrag): void => {
-    highlighted?.classList.remove('folder-drop-target', 'folder-drop-invalid');
-    highlighted = null;
+    clearHighlight();
     for (const item of drag.originalItems) item.style.removeProperty('display');
     delete drag.item.dataset.dragCount;
     drag.placeholder.remove();
@@ -177,21 +204,49 @@ function createPinnedNoteDragController(
     const bounds = current.item.getBoundingClientRect();
     const originalItems = Array.from(list.querySelectorAll<HTMLLIElement>('li[data-note-id]'));
     const ids = options.getDragIds?.(current.noteId) ?? [current.noteId];
-    if (!ids.length) { clearCandidate(); return; }
-    for (const item of originalItems) {
-      if (item !== current.item && ids.includes(item.dataset.noteId!)) item.style.display = 'none';
+    if (!ids.length) {
+      clearCandidate();
+      return;
     }
-    if (ids.length > 1) current.item.dataset.dragCount = String(ids.length);
-    const pinnedItems = Array.from(
-      list.querySelectorAll<HTMLLIElement>('li[data-pinned="true"]'),
-    );
-    const dropIndex = pinnedItems.slice(0, pinnedItems.indexOf(current.item)).filter(item => !ids.includes(item.dataset.noteId!)).length;
-    const dropBoundariesY = pinnedItems
-      .filter(item => !ids.includes(item.dataset.noteId!))
-      .map((item) => {
-        const itemBounds = item.getBoundingClientRect();
-        return itemBounds.top + itemBounds.height / 2;
-      });
+
+    const idSet = new Set(ids);
+    for (const item of originalItems) {
+      const id = item.dataset.noteId;
+      if (item !== current.item && id && idSet.has(id)) {
+        item.style.display = 'none';
+      }
+    }
+    if (ids.length > 1) {
+      current.item.dataset.dragCount = String(ids.length);
+    }
+
+    let dropIndex = 0;
+    let dropBoundariesY: number[] = [];
+    if (current.item.dataset.pinned === 'true') {
+      const pinnedItems = Array.from(
+        list.querySelectorAll<HTMLLIElement>('li[data-pinned="true"]'),
+      );
+      const currentIndex = pinnedItems.indexOf(current.item);
+      if (currentIndex >= 0) {
+        dropIndex = pinnedItems
+          .slice(0, currentIndex)
+          .filter((item) => {
+            const id = item.dataset.noteId;
+            return !id || !idSet.has(id);
+          })
+          .length;
+      }
+      dropBoundariesY = pinnedItems
+        .filter((item) => {
+          const id = item.dataset.noteId;
+          return !id || !idSet.has(id);
+        })
+        .map((item) => {
+          const itemBounds = item.getBoundingClientRect();
+          return itemBounds.top + itemBounds.height / 2;
+        });
+    }
+
     const placeholder = document.createElement('li');
     placeholder.classList.add('pinned-note-drop-placeholder');
     placeholder.setAttribute('aria-hidden', 'true');
@@ -201,17 +256,15 @@ function createPinnedNoteDragController(
       `${bounds.height}px`,
     );
 
-    const originalNextSibling = current.item.nextSibling;
     list.insertBefore(placeholder, current.item);
 
     candidate = null;
     activeDrag = {
       item: current.item,
       ids,
+      idSet,
       originalItems,
       placeholder,
-      originalNextSibling,
-      noteId: current.noteId,
       pointerId: current.pointerId,
       grabOffsetY: Math.min(
         bounds.height,
@@ -221,7 +274,6 @@ function createPinnedNoteDragController(
       dropBoundariesY,
       initialScrollTop: list.scrollTop,
     };
-    suppressedClickNoteId = current.noteId;
     suppressClickUntil = Number.POSITIVE_INFINITY;
     list.classList.add('pinned-note-reorder-active');
     current.item.classList.add('pinned-note-dragging');
@@ -247,23 +299,27 @@ function createPinnedNoteDragController(
     activeDrag = null;
     if (event?.cancelable) event.preventDefault();
 
-    const reorder = finishedDrag.item.dataset.pinned === 'true' && !finishedDrag.dropTarget && !finishedDrag.invalidTarget;
+    const reorder = finishedDrag.item.dataset.pinned === 'true'
+      && !finishedDrag.dropTarget
+      && !finishedDrag.invalidTarget;
     if (reorder) {
       for (const item of finishedDrag.originalItems) {
-        if (finishedDrag.ids.includes(item.dataset.noteId!)) list.insertBefore(item, finishedDrag.placeholder);
+        const id = item.dataset.noteId;
+        if (id && finishedDrag.idSet.has(id)) {
+          list.insertBefore(item, finishedDrag.placeholder);
+        }
       }
     } else {
-      for (const item of finishedDrag.originalItems) list.appendChild(item);
+      restoreOriginalOrder(finishedDrag.originalItems);
     }
     cleanUpActiveDrag(finishedDrag);
-    suppressClickUntil = Date.now() + SUPPRESS_CLICK_DURATION_MS;
+    armClickSuppression();
 
-    globalSuppressClickUntil = suppressClickUntil;
     const action = finishedDrag.dropTarget && options.onDrop
       ? options.onDrop(finishedDrag.ids, finishedDrag.dropTarget)
       : reorder ? onReorder(pinnedNoteIds(list)) : undefined;
     void Promise.resolve(action).catch((error) => {
-      for (const item of finishedDrag.originalItems) if (item.isConnected) list.appendChild(item);
+      restoreOriginalOrder(finishedDrag.originalItems, true);
       console.error('Failed to move items:', error);
     });
   };
@@ -273,11 +329,55 @@ function createPinnedNoteDragController(
     if (!cancelledDrag) return;
     activeDrag = null;
 
-    for (const item of cancelledDrag.originalItems) list.appendChild(item);
+    restoreOriginalOrder(cancelledDrag.originalItems);
     cleanUpActiveDrag(cancelledDrag);
-    suppressedClickNoteId = null;
-    suppressClickUntil = Date.now() + SUPPRESS_CLICK_DURATION_MS;
-    globalSuppressClickUntil = suppressClickUntil;
+    armClickSuppression();
+  };
+
+  const updateDropTarget = (drag: ActiveDrag, clientX: number, clientY: number): boolean => {
+    clearHighlight();
+    drag.dropTarget = null;
+    drag.invalidTarget = false;
+
+    const under = document.elementFromPoint?.(clientX, clientY);
+    const header = options.upTarget;
+    const row = under?.closest<HTMLElement>('li[data-kind="folder"]');
+    let target: ItemDrop | null = null;
+
+    if (header && under && header.contains(under)) {
+      target = { up: true };
+      highlighted = header;
+    } else if (row && list.contains(row)) {
+      const folderId = row.dataset.noteId;
+      const rect = row.getBoundingClientRect();
+      const inset = rect.height * FOLDER_DROP_INSET_RATIO;
+      if (folderId && clientY >= rect.top + inset && clientY <= rect.bottom - inset) {
+        target = { folderId };
+        highlighted = row;
+      }
+    }
+
+    if (target) {
+      const valid = options.canDrop?.(drag.ids, target) ?? true;
+      drag.dropTarget = valid ? target : null;
+      drag.invalidTarget = !valid;
+      highlighted?.classList.add(valid ? 'folder-drop-target' : 'folder-drop-invalid');
+      return true;
+    }
+
+    const bounds = list.getBoundingClientRect();
+    if (
+      clientY < bounds.top
+      || clientY > bounds.bottom
+      || clientX < bounds.left
+      || clientX > bounds.right
+    ) {
+      drag.invalidTarget = true;
+      return true;
+    }
+
+    autoScrollList(list, clientY, bounds);
+    return false;
   };
 
   const handlePointerDown = (event: PointerEvent): void => {
@@ -292,7 +392,7 @@ function createPinnedNoteDragController(
       return;
     }
 
-    const item = findPinnedNoteItem(list, event.target);
+    const item = findListItem(list, event.target);
     const noteId = item?.dataset.noteId;
     if (!item || !noteId || (item.dataset.pinned !== 'true' && !options.onDrop)) return;
     if (event.ctrlKey || event.metaKey || event.shiftKey) return;
@@ -321,35 +421,8 @@ function createPinnedNoteDragController(
     if (event.cancelable) event.preventDefault();
 
     activeDrag.item.style.top = `${event.clientY - activeDrag.grabOffsetY}px`;
-    if (options.onDrop) {
-      highlighted?.classList.remove('folder-drop-target', 'folder-drop-invalid');
-      highlighted = null;
-      activeDrag.dropTarget = null;
-      activeDrag.invalidTarget = false;
-      const under = document.elementFromPoint?.(event.clientX, event.clientY);
-      const header = options.upTarget;
-      const row = under?.closest<HTMLElement>('li[data-kind="folder"]');
-      let target: ItemDrop | null = null;
-      if (header && under && header.contains(under)) { target = { up: true }; highlighted = header; }
-      else if (row && list.contains(row)) {
-        const rect = row.getBoundingClientRect();
-        if (event.clientY >= rect.top + rect.height * 0.2 && event.clientY <= rect.bottom - rect.height * 0.2) {
-          target = { folderId: row.dataset.noteId! }; highlighted = row;
-        }
-      }
-      if (target) {
-        const valid = options.canDrop?.(activeDrag.ids, target) ?? true;
-        activeDrag.dropTarget = valid ? target : null;
-        activeDrag.invalidTarget = !valid;
-        highlighted?.classList.add(valid ? 'folder-drop-target' : 'folder-drop-invalid');
-        return;
-      }
-      const bounds = list.getBoundingClientRect();
-      if (event.clientY < bounds.top || event.clientY > bounds.bottom || event.clientX < bounds.left || event.clientX > bounds.right) {
-        activeDrag.invalidTarget = true; return;
-      }
-      if (event.clientY > bounds.bottom - 35) list.scrollTop += 12;
-      else if (event.clientY < bounds.top + 35) list.scrollTop -= 12;
+    if (options.onDrop && updateDropTarget(activeDrag, event.clientX, event.clientY)) {
+      return;
     }
     if (activeDrag.item.dataset.pinned !== 'true') return;
     movePinnedPlaceholderAtPointer(
@@ -360,35 +433,28 @@ function createPinnedNoteDragController(
     );
   };
 
-  const handlePointerUp = (event: PointerEvent): void => {
+  const handlePointerEnd = (event: PointerEvent, cancelled: boolean): void => {
     if (candidate && event.pointerId === candidate.pointerId) {
       clearCandidate();
       return;
     }
     if (activeDrag && event.pointerId === activeDrag.pointerId) {
-      finishActiveDrag(event);
+      if (cancelled) cancelActiveDrag();
+      else finishActiveDrag(event);
     }
   };
 
-  const handlePointerCancel = (event: PointerEvent): void => {
-    if (candidate && event.pointerId === candidate.pointerId) {
-      clearCandidate();
-      return;
-    }
-    if (activeDrag && event.pointerId === activeDrag.pointerId) {
-      cancelActiveDrag();
-    }
-  };
+  const handlePointerUp = (event: PointerEvent): void => handlePointerEnd(event, false);
+  const handlePointerCancel = (event: PointerEvent): void => handlePointerEnd(event, true);
 
   const handleClick = (event: MouseEvent): void => {
     if (Date.now() > Math.max(suppressClickUntil, globalSuppressClickUntil)) return;
-    suppressedClickNoteId = null;
     event.preventDefault();
     event.stopImmediatePropagation();
   };
 
   const handleContextMenu = (event: MouseEvent): void => {
-    const item = findPinnedNoteItem(list, event.target);
+    const item = findListItem(list, event.target);
     if (item && (candidate?.item === item || activeDrag?.item === item)) {
       event.preventDefault();
     }
@@ -405,7 +471,10 @@ function createPinnedNoteDragController(
 
   const handleKey = (event: KeyboardEvent): void => {
     if (event.key === 'Escape' && (candidate || activeDrag)) {
-      event.preventDefault(); event.stopImmediatePropagation(); clearCandidate(); cancelActiveDrag();
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      clearCandidate();
+      cancelActiveDrag();
     }
   };
   window.addEventListener('keydown', handleKey, true);

@@ -21,6 +21,7 @@ export {
   deleteImage,
   restoreImage,
   deleteImagePermanently,
+  deleteImagesPermanently,
   getAllImageObjectsFromDB,
   getDeletedImageIdsFromDB,
 } from './images.js';

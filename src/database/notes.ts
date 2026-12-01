@@ -1,10 +1,8 @@
 import { readTree, publishTree } from './tree.js';
 import { updateFolderDates } from '../folder-model.js';
-import type { TreeSnapshot } from '../types.js';
-// Import database helpers
 import { dbTransaction, getDB } from './init.js';
 import { createNoteSummary } from '../note-summary.js';
-import type { Note, NoteSummary } from '../types.js';
+import type { Note, NoteSummary, TreeSnapshot } from '../types.js';
 
 /**
  * Retrieves a note object from the database by its ID.
@@ -35,18 +33,35 @@ function saveNote(note: Note): Promise<IDBValidKey> {
         const request = transaction.objectStore('notes').put(note);
         transaction.objectStore('noteSummaries').put(createNoteSummary(note));
         let savedKey: IDBValidKey = note.id;
-        request.onsuccess = () => { savedKey = request.result; };
-        let tree: TreeSnapshot;
+        request.onsuccess = () => {
+            savedKey = request.result;
+        };
+        let tree: TreeSnapshot | undefined;
+        let failure: unknown;
         readTree(transaction, snapshot => {
             try {
+                const previousModified = new Map(
+                    snapshot.folders.map(folder => [folder.id, folder.metadata.lastModified]),
+                );
                 updateFolderDates(snapshot);
-                for (const folder of snapshot.folders) transaction.objectStore('folders').put(folder);
+                const foldersStore = transaction.objectStore('folders');
+                for (const folder of snapshot.folders) {
+                    if (folder.metadata.lastModified !== previousModified.get(folder.id)) {
+                        foldersStore.put(folder);
+                    }
+                }
                 tree = snapshot;
-            } catch { transaction.abort(); }
+            } catch (error) {
+                failure = error;
+                transaction.abort();
+            }
         });
-        transaction.oncomplete = () => { publishTree(tree); resolve(savedKey); };
-        transaction.onerror = () => reject(transaction.error);
-        transaction.onabort = () => reject(transaction.error);
+        transaction.oncomplete = () => {
+            if (tree) publishTree(tree);
+            resolve(savedKey);
+        };
+        transaction.onerror = () => reject(failure ?? transaction.error);
+        transaction.onabort = () => reject(failure ?? transaction.error ?? new Error('Storage update aborted'));
     });
 }
 

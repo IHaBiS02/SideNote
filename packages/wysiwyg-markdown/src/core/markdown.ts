@@ -1,5 +1,12 @@
 import MarkdownIt from 'markdown-it';
-import { Fragment, Schema, Slice, type MarkSpec, type Node as ProseMirrorNode } from 'prosemirror-model';
+import {
+  Fragment,
+  Schema,
+  Slice,
+  type MarkSpec,
+  type Node as ProseMirrorNode,
+  type NodeSpec,
+} from 'prosemirror-model';
 import {
   defaultMarkdownParser,
   defaultMarkdownSerializer,
@@ -12,6 +19,18 @@ import {
 const baseListItem = commonMarkSchema.spec.nodes.get('list_item');
 if (!baseListItem) throw new Error('CommonMark list_item schema is unavailable.');
 
+function createTableCellNodeSpec(tag: 'th' | 'td'): NodeSpec {
+  return {
+    attrs: { align: { default: null } },
+    content: 'inline*',
+    defining: true,
+    parseDOM: [{ tag }],
+    toDOM(node) {
+      return [tag, node.attrs.align ? { style: `text-align: ${node.attrs.align}` } : {}, 0];
+    },
+  };
+}
+
 const nodes = commonMarkSchema.spec.nodes
   .update('list_item', {
     ...baseListItem,
@@ -22,9 +41,9 @@ const nodes = commonMarkSchema.spec.nodes
       {
         tag: 'li',
         getAttrs: (element) => {
-          const item = element as HTMLElement;
-          if (!item.hasAttribute('data-task')) return { checked: null };
-          return { checked: item.getAttribute('data-checked') === 'true' };
+          if (typeof element === 'string') return false;
+          if (!element.hasAttribute('data-task')) return { checked: null };
+          return { checked: element.getAttribute('data-checked') === 'true' };
         },
       },
     ],
@@ -68,24 +87,8 @@ const nodes = commonMarkSchema.spec.nodes
         return ['tr', 0];
       },
     },
-    table_header: {
-      attrs: { align: { default: null } },
-      content: 'inline*',
-      defining: true,
-      parseDOM: [{ tag: 'th' }],
-      toDOM(node) {
-        return ['th', node.attrs.align ? { style: `text-align: ${node.attrs.align}` } : {}, 0];
-      },
-    },
-    table_cell: {
-      attrs: { align: { default: null } },
-      content: 'inline*',
-      defining: true,
-      parseDOM: [{ tag: 'td' }],
-      toDOM(node) {
-        return ['td', node.attrs.align ? { style: `text-align: ${node.attrs.align}` } : {}, 0];
-      },
-    },
+    table_header: createTableCellNodeSpec('th'),
+    table_cell: createTableCellNodeSpec('td'),
   });
 
 const marks = commonMarkSchema.spec.marks.append({
@@ -120,8 +123,8 @@ export function linkifyPastedSlice(slice: Slice): Slice {
     fragment.forEach(node => {
       if (node.type.spec.code || node.marks.some(mark => mark.type.spec.code || mark.type.name === 'link')) {
         children.push(node);
-      } else if (node.isText) {
-        const text = node.text!;
+      } else if (node.isText && node.text) {
+        const text = node.text;
         let offset = 0;
         for (const match of tokenizer.linkify.match(text) ?? []) {
           if (!/^https?:\/\//i.test(match.raw)) continue;
@@ -166,6 +169,9 @@ tokenizer.core.ruler.after('inline', 'sidenote-task-list', (state) => {
   }
 });
 
+const tableCellAttrs = (token: { attrGet(name: string): string | null }) =>
+  alignmentFromStyle(token.attrGet('style'));
+
 const parserTokens = {
   ...defaultMarkdownParser.tokens,
   list_item: {
@@ -180,21 +186,11 @@ const parserTokens = {
   thead: { ignore: true },
   tbody: { ignore: true },
   tr: { block: 'table_row' },
-  th: {
-    block: 'table_header',
-    getAttrs: (token: { attrGet(name: string): string | null }) =>
-      alignmentFromStyle(token.attrGet('style')),
-  },
-  td: {
-    block: 'table_cell',
-    getAttrs: (token: { attrGet(name: string): string | null }) =>
-      alignmentFromStyle(token.attrGet('style')),
-  },
+  th: { block: 'table_header', getAttrs: tableCellAttrs },
+  td: { block: 'table_cell', getAttrs: tableCellAttrs },
 };
 
 const markdownParser = new MarkdownParser(markdownSchema, tokenizer, parserTokens);
-
-let markdownSerializer: MarkdownSerializer;
 
 function serializeTableCell(node: ProseMirrorNode): string {
   const paragraph = markdownSchema.nodes.paragraph.create(null, node.content);
@@ -247,7 +243,7 @@ function renderTable(state: MarkdownSerializerState, node: ProseMirrorNode): voi
   state.closeBlock(node);
 }
 
-markdownSerializer = new MarkdownSerializer(
+const markdownSerializer = new MarkdownSerializer(
   {
     ...defaultMarkdownSerializer.nodes,
     list_item(state, node) {

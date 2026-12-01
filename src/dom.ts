@@ -6,7 +6,11 @@ const editorView = document.getElementById('editor-view') as HTMLDivElement;
 const noteList = document.getElementById('note-list') as HTMLUListElement;
 const newNoteButton = document.getElementById('new-note-button') as HTMLButtonElement;
 const backButton = document.getElementById('back-button') as HTMLButtonElement;
-const deleteNoteButton = document.getElementById('delete-note-button') as HTMLButtonElement;
+const folderHeader = document.getElementById('folder-header') as HTMLDivElement | null;
+const folderBackButton = document.getElementById('folder-back-button') as HTMLButtonElement | null;
+const notesListTitle = document.getElementById('notes-list-title') as HTMLHeadingElement | null;
+const folderPath = document.getElementById('folder-path') as HTMLDivElement | null;
+const folderStatus = document.getElementById('folder-status') as HTMLDivElement | null;
 // === 에디터 관련 요소 ===
 const editorTitle = document.getElementById('editor-title') as HTMLHeadingElement;
 const markdownEditor = document.getElementById('markdown-editor') as WysiwygMarkdownElement;
@@ -48,7 +52,6 @@ const importNoteInput = document.getElementById('import-note-input') as HTMLInpu
 const recycleBinButton = document.getElementById('recycle-bin-button') as HTMLButtonElement;
 const recycleBinView = document.getElementById('recycle-bin-view') as HTMLDivElement;
 const recycleBinBackButton = document.getElementById('recycle-bin-back-button') as HTMLButtonElement;
-const deletedNoteList = document.getElementById('deleted-note-list');
 // === 이미지 관리 요소 ===
 const imageManagementButton = document.getElementById('image-management-button') as HTMLButtonElement;
 const imageManagementView = document.getElementById('image-management-view') as HTMLDivElement;
@@ -65,7 +68,11 @@ export {
   noteList,
   newNoteButton,
   backButton,
-  deleteNoteButton,
+  folderHeader,
+  folderBackButton,
+  notesListTitle,
+  folderPath,
+  folderStatus,
   editorTitle,
   markdownEditor,
   toggleViewButton,
@@ -102,7 +109,6 @@ export {
   recycleBinButton,
   recycleBinView,
   recycleBinBackButton,
-  deletedNoteList,
   imageManagementButton,
   imageManagementView,
   imageManagementBackButton,

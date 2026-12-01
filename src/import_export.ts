@@ -76,9 +76,11 @@ async function parseSnote(zip: JSZipType): Promise<ParsedSnote> {
   }
 
   // 메타데이터와 노트 내용 읽기
-  const metadata = JSON.parse(
-    await metadataFile.async('string'),
-  ) as ArchivedNoteMetadata;
+  const parsedMetadata: unknown = JSON.parse(await metadataFile.async('string'));
+  if (!parsedMetadata || typeof parsedMetadata !== 'object') {
+    throw new Error('Invalid .snote format: malformed metadata.json');
+  }
+  const metadata = parsedMetadata as ArchivedNoteMetadata;
   const content = await noteFile.async('string');
   const now = Date.now();
   const images: ParsedImage[] = [];
@@ -92,7 +94,7 @@ async function parseSnote(zip: JSZipType): Promise<ParsedSnote> {
             // 이미지 ID 추출 (images/[id].png 형식)
             const fileName = imageFile.name.split('/').pop();
             if (!fileName) return;
-            const imageId = fileName.replace('.png', '');
+            const imageId = fileName.replace(/\.png$/i, '');
             const promise = imageFile.async('blob').then(blob => {
                 images.push({ id: imageId, blob });
             });
@@ -130,9 +132,11 @@ async function readSnotesManifest(
   const manifestFile = zip.file('manifest.json');
   if (!manifestFile) return null;
 
-  const parsed = JSON.parse(await manifestFile.async('string')) as Partial<SnotesManifest>;
+  const raw: unknown = JSON.parse(await manifestFile.async('string'));
+  const parsed = raw && typeof raw === 'object' ? (raw as Partial<SnotesManifest>) : null;
   if (
-    parsed.formatVersion !== SNOTES_FORMAT_VERSION
+    !parsed
+    || parsed.formatVersion !== SNOTES_FORMAT_VERSION
     || !Array.isArray(parsed.notes)
   ) {
     throw new Error('Unsupported or invalid .snotes manifest');
@@ -263,14 +267,9 @@ function importedAfterPinOrder(note: NoteListEntry): number {
   return Number.isFinite(order) ? Number(order) : -1;
 }
 
-async function saveImportedNotes(
-  parsedNotes: ParsedSnote[],
-  existingNotes: readonly NoteListEntry[] = [],
-): Promise<Note[]> {
-  const hasArchiveOrder = parsedNotes.some(note => (
-    Number.isFinite(note.archiveOrder)
-  ));
-  parsedNotes.sort((a, b) => {
+function sortParsedNotesForImport(parsedNotes: ParsedSnote[]): ParsedSnote[] {
+  const hasArchiveOrder = parsedNotes.some(note => Number.isFinite(note.archiveOrder));
+  return parsedNotes.sort((a, b) => {
     if (hasArchiveOrder) {
       const leftOrder = Number.isFinite(a.archiveOrder)
         ? Number(a.archiveOrder)
@@ -282,6 +281,13 @@ async function saveImportedNotes(
     }
     return b.metadata.lastModified - a.metadata.lastModified;
   });
+}
+
+async function saveImportedNotes(
+  parsedNotes: ParsedSnote[],
+  existingNotes: readonly NoteListEntry[] = [],
+): Promise<Note[]> {
+  const sortedNotes = sortParsedNotesForImport(parsedNotes);
 
   const maximumExistingPinOrder = existingNotes
     .filter(note => note.isPinned)
@@ -293,13 +299,14 @@ async function saveImportedNotes(
     (maximum, note) => Math.max(maximum, note.metadata.lastModified),
     0,
   );
-  const timestampCeiling = batchTimestampCeiling(Date.now(), maximumExistingLastModified, parsedNotes.length);
+  const timestampCeiling = batchTimestampCeiling(Date.now(), maximumExistingLastModified, sortedNotes.length);
   let nextPinOrder = maximumExistingPinOrder + 1;
   let pinnedIndex = 0;
   const savedNotes: Note[] = [];
-  for (let i = 0; i < parsedNotes.length; i++) {
-    const isPinned = parsedNotes[i].isPinned === true;
-    const savedNote = await saveParsedSnote(parsedNotes[i], {
+  for (let i = 0; i < sortedNotes.length; i++) {
+    const parsedNote = sortedNotes[i];
+    const isPinned = parsedNote.isPinned === true;
+    const savedNote = await saveParsedSnote(parsedNote, {
       isPinned,
       ...(isPinned
         ? {
@@ -308,7 +315,7 @@ async function saveImportedNotes(
         }
         : {}),
       metadata: {
-        ...parsedNotes[i].metadata,
+        ...parsedNote.metadata,
         lastModified: timestampCeiling - i,
       }
     });

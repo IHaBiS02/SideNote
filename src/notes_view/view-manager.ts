@@ -9,7 +9,7 @@ import {
 } from '../dom.js';
 
 // Import required functions from other modules
-import { pushToHistory, clearHistory } from '../history.js';
+import { pushToHistory } from '../history.js';
 
 // Import state from state module
 import {
@@ -27,19 +27,28 @@ import { renderImagesList } from './image-manager.js';
 
 // === 뷰 전환 함수들 ===
 
+const ALL_VIEWS = [
+  listView,
+  editorView,
+  settingsView,
+  licenseView,
+  recycleBinView,
+  imageManagementView,
+] as const;
+
+function activateView(activeView: HTMLDivElement): void {
+  for (const view of ALL_VIEWS) {
+    view.style.display = view === activeView ? 'block' : 'none';
+  }
+}
+
 /**
  * Shows the list view.
  * @param {boolean} addToHistory Whether to add this action to the history.
  */
 function showListView(addToHistory = true): void {
   setActiveNoteId(null);
-  // 모든 뷰 숨기고 노트 목록만 표시
-  listView.style.display = 'block';
-  editorView.style.display = 'none';
-  settingsView.style.display = 'none';
-  recycleBinView.style.display = 'none';
-  imageManagementView.style.display = 'none';
-  licenseView.style.display = 'none';
+  activateView(listView);
   if (addToHistory) {
     pushToHistory({ view: 'list', params: { folderId: currentFolderId } });
   }
@@ -51,12 +60,7 @@ function showListView(addToHistory = true): void {
  * @param {boolean} addToHistory Whether to add this action to the history.
  */
 function showEditorView(addToHistory = true): void {
-  listView.style.display = 'none';
-  editorView.style.display = 'block';
-  settingsView.style.display = 'none';
-  recycleBinView.style.display = 'none';
-  imageManagementView.style.display = 'none';
-  licenseView.style.display = 'none';
+  activateView(editorView);
   if (addToHistory) {
     pushToHistory({ view: 'editor', params: { noteId: activeNoteId, inEditMode: !isPreview } });
   }
@@ -67,12 +71,7 @@ function showEditorView(addToHistory = true): void {
  * @param {boolean} addToHistory Whether to add this action to the history.
  */
 function showSettingsView(addToHistory = true): void {
-  listView.style.display = 'none';
-  editorView.style.display = 'none';
-  settingsView.style.display = 'block';
-  licenseView.style.display = 'none';
-  recycleBinView.style.display = 'none';
-  imageManagementView.style.display = 'none';
+  activateView(settingsView);
   if (addToHistory) {
     pushToHistory({ view: 'settings', params: { isGlobal: isGlobalSettings, noteId: activeNoteId } });
   }
@@ -83,12 +82,7 @@ function showSettingsView(addToHistory = true): void {
  * @param {boolean} addToHistory Whether to add this action to the history.
  */
 function showLicenseView(addToHistory = true): void {
-  listView.style.display = 'none';
-  editorView.style.display = 'none';
-  settingsView.style.display = 'none';
-  licenseView.style.display = 'block';
-  recycleBinView.style.display = 'none';
-  imageManagementView.style.display = 'none';
+  activateView(licenseView);
   if (addToHistory) {
     pushToHistory({ view: 'license' });
   }
@@ -99,12 +93,7 @@ function showLicenseView(addToHistory = true): void {
  * @param {boolean} addToHistory Whether to add this action to the history.
  */
 function showRecycleBinView(addToHistory = true): void {
-  listView.style.display = 'none';
-  editorView.style.display = 'none';
-  settingsView.style.display = 'none';
-  licenseView.style.display = 'none';
-  recycleBinView.style.display = 'block';
-  imageManagementView.style.display = 'none';
+  activateView(recycleBinView);
   if (addToHistory) {
     pushToHistory({ view: 'recycleBin' });
   }
@@ -116,12 +105,7 @@ function showRecycleBinView(addToHistory = true): void {
  * @param {boolean} addToHistory Whether to add this action to the history.
  */
 function showImageManagementView(addToHistory = true): void {
-  listView.style.display = 'none';
-  editorView.style.display = 'none';
-  settingsView.style.display = 'none';
-  licenseView.style.display = 'none';
-  recycleBinView.style.display = 'none';
-  imageManagementView.style.display = 'block';
+  activateView(imageManagementView);
   if (addToHistory) {
     pushToHistory({ view: 'imageManagement' });
   }

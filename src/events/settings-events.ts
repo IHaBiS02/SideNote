@@ -55,6 +55,7 @@ import {
 } from '../settings.js';
 import { saveNote } from '../database/index.js';
 import { createDropdown } from '../ui-helpers.js';
+import { deriveDefaultNoteTitle } from '../utils.js';
 import { ensureMarkdownRenderersLoaded } from '../vendor-loader.js';
 
 // Import state from state module
@@ -64,9 +65,38 @@ import {
   getLoadedNote,
   setIsGlobalSettings
 } from '../state.js';
-import type { ThemeMode } from '../types.js';
+import type { GlobalSettings, Note, NoteSettings, ThemeMode } from '../types.js';
 
 type LineHeightSettingKey = 'lineHeight' | 'sourceLineHeight' | 'codeLineHeight';
+type GlobalBooleanSettingKey = {
+  [K in keyof GlobalSettings]: GlobalSettings[K] extends boolean ? K : never;
+}[keyof GlobalSettings];
+
+async function updateScopedSetting<K extends keyof NoteSettings>(
+  settingKey: K,
+  value: NonNullable<NoteSettings[K]>,
+  hooks: {
+    onGlobal?: () => void;
+    onNote?: (note: Note) => void;
+  } = {},
+): Promise<void> {
+  if (isGlobalSettings) {
+    globalSettings[settingKey] = value;
+    hooks.onGlobal?.();
+    saveGlobalSettings();
+    return;
+  }
+
+  const note = getLoadedNote();
+  if (!note) return;
+
+  note.settings = note.settings || {};
+  note.settings[settingKey] = value;
+  note.metadata.lastModified = Date.now();
+  hooks.onNote?.(note);
+  sortNotes();
+  await saveNote(note);
+}
 
 function registerLineHeightSetting(
   input: HTMLInputElement,
@@ -84,22 +114,88 @@ function registerLineHeightSetting(
     }
 
     const value = normalizeLineHeight(parsedValue);
-    if (isGlobalSettings) {
-      globalSettings[settingKey] = value;
-      applyValue(value);
-      saveGlobalSettings();
-      return;
-    }
+    await updateScopedSetting(settingKey, value, {
+      onGlobal: () => applyValue(value),
+      onNote: () => applyValue(value),
+    });
+  });
+}
 
-    const note = getLoadedNote();
-    if (note) {
-      note.settings = note.settings || {};
-      note.settings[settingKey] = value;
-      note.metadata.lastModified = Date.now();
-      applyValue(value);
-      sortNotes();
-      await saveNote(note);
+function bindGlobalCheckbox(
+  checkbox: HTMLInputElement,
+  key: GlobalBooleanSettingKey,
+  options: {
+    onlyWhenGlobal?: boolean;
+    onChange?: (value: boolean) => void;
+  } = {},
+): void {
+  checkbox.addEventListener('change', () => {
+    if (options.onlyWhenGlobal && !isGlobalSettings) return;
+    const value = checkbox.checked;
+    globalSettings[key] = value;
+    options.onChange?.(value);
+    saveGlobalSettings();
+  });
+}
+
+function bindGlobalToggleButton(
+  button: HTMLButtonElement,
+  key: GlobalBooleanSettingKey,
+  onToggle: () => void,
+): void {
+  button.addEventListener('click', () => {
+    globalSettings[key] = !globalSettings[key];
+    onToggle();
+    saveGlobalSettings();
+  });
+}
+
+async function handleLicensesClick(): Promise<void> {
+  try {
+    await ensureMarkdownRenderersLoaded();
+    const response = await fetch('LIBRARY_LICENSES.md');
+    if (!response.ok) {
+      throw new Error(`Failed to load LIBRARY_LICENSES.md: ${response.status}`);
     }
+    const text = await response.text();
+    const dirtyHtml = marked.parse(text);
+    licenseContent.innerHTML = DOMPurify.sanitize(dirtyHtml);
+    showLicenseView();
+  } catch (error) {
+    console.error('Failed to open library licenses:', error);
+  }
+}
+
+function handleEmptyRecycleBinClick(e: MouseEvent): void {
+  e.stopPropagation();
+
+  createDropdown({
+    className: 'confirmation-dropdown',
+    populate: (dropdown) => {
+      const eraseAction = document.createElement('div');
+      eraseAction.textContent = 'Erase All Notes';
+      eraseAction.classList.add('delete-action');
+
+      const handleFirstClick = (event: MouseEvent): void => {
+        event.stopPropagation();
+
+        const confirmAction = document.createElement('div');
+        confirmAction.textContent = 'Are you sure?';
+        confirmAction.classList.add('delete-action', 'confirm');
+
+        confirmAction.addEventListener('click', async () => {
+          await emptyRecycleBin();
+          renderDeletedItemsList();
+          dropdown.remove();
+        });
+
+        dropdown.insertBefore(confirmAction, eraseAction);
+        eraseAction.removeEventListener('click', handleFirstClick);
+      };
+
+      eraseAction.addEventListener('click', handleFirstClick);
+      dropdown.appendChild(eraseAction);
+    },
   });
 }
 
@@ -121,62 +217,10 @@ function initializeSettingsEvents(): void {
     showSettingsView();
   });
 
-  // Licenses button
-  licensesButton.addEventListener('click', async () => {
-    await ensureMarkdownRenderersLoaded();
-    const response = await fetch('LIBRARY_LICENSES.md');
-    if (!response.ok) {
-      throw new Error(`Failed to load LIBRARY_LICENSES.md: ${response.status}`);
-    }
-    const text = await response.text();
-    const dirtyHtml = marked.parse(text);
-    licenseContent.innerHTML = DOMPurify.sanitize(dirtyHtml);
-    showLicenseView();
-  });
-
-  // Recycle bin button
-  recycleBinButton.addEventListener('click', () => {
-    showRecycleBinView();
-  });
-
-  // Image management button
-  imageManagementButton.addEventListener('click', () => {
-    showImageManagementView();
-  });
-
-  // Empty recycle bin button (with confirmation dropdown)
-  emptyRecycleBinButton.addEventListener('click', (e) => {
-      e.stopPropagation();
-
-      createDropdown({
-          className: 'confirmation-dropdown',
-          populate: (dropdown) => {
-              const eraseAction = document.createElement('div');
-              eraseAction.textContent = 'Erase All Notes';
-              eraseAction.classList.add('delete-action');
-
-              const handleFirstClick = (event: MouseEvent): void => {
-                  event.stopPropagation();
-
-                  const confirmAction = document.createElement('div');
-                  confirmAction.textContent = 'Are you sure?';
-                  confirmAction.classList.add('delete-action', 'confirm');
-
-                  confirmAction.addEventListener('click', async () => {
-                      await emptyRecycleBin();
-                      renderDeletedItemsList();
-                      dropdown.remove();
-                  });
-
-                  dropdown.insertBefore(confirmAction, eraseAction);
-                  eraseAction.removeEventListener('click', handleFirstClick);
-              };
-
-              eraseAction.addEventListener('click', handleFirstClick);
-              dropdown.appendChild(eraseAction);
-          },
-      });
-  });
+  licensesButton.addEventListener('click', handleLicensesClick);
+  recycleBinButton.addEventListener('click', () => showRecycleBinView());
+  imageManagementButton.addEventListener('click', () => showImageManagementView());
+  emptyRecycleBinButton.addEventListener('click', handleEmptyRecycleBinClick);
 
   // Mode setting change
   modeSetting.addEventListener('change', () => {
@@ -189,24 +233,14 @@ function initializeSettingsEvents(): void {
   // Title setting change
   titleSetting.addEventListener('change', async () => {
     const value = titleSetting.value;
-    if (isGlobalSettings) {
-      globalSettings.title = value;
-      saveGlobalSettings();
-    } else {
-      const note = getLoadedNote();
-      if (note) {
-        note.settings = note.settings || {};
-        note.settings.title = value;
-        note.metadata.lastModified = Date.now();
+    await updateScopedSetting('title', value, {
+      onNote: (note) => {
         if (value === 'default') {
-          const firstLine = note.content.trim().split('\n')[0];
-          note.title = firstLine.substring(0, 30) || 'New Note';
+          note.title = deriveDefaultNoteTitle(note.content);
           editorTitle.textContent = note.title;
         }
-        sortNotes();
-        await saveNote(note);
-      }
-    }
+      },
+    });
   });
 
   // Font size setting change
@@ -216,20 +250,9 @@ function initializeSettingsEvents(): void {
       return;
     }
 
-    if (isGlobalSettings) {
-      globalSettings.fontSize = value;
-      saveGlobalSettings();
-    } else {
-      const note = getLoadedNote();
-      if (note) {
-        note.settings = note.settings || {};
-        note.settings.fontSize = value;
-        note.metadata.lastModified = Date.now();
-        applyFontSize(value);
-        sortNotes();
-        await saveNote(note);
-      }
-    }
+    await updateScopedSetting('fontSize', value, {
+      onNote: () => applyFontSize(value),
+    });
   });
 
   registerLineHeightSetting(lineHeightSetting, 'lineHeight', applyLineHeight);
@@ -253,81 +276,41 @@ function initializeSettingsEvents(): void {
       return;
     }
 
-    globalSettings.pinnedNoteDragDelayMs = normalizePinnedNoteDragDelay(
-      parsedValue,
-    );
+    globalSettings.pinnedNoteDragDelayMs = normalizePinnedNoteDragDelay(parsedValue);
     saveGlobalSettings();
   });
 
   // Code block header setting
   codeBlockHeaderCheckbox.addEventListener('change', async () => {
     const value = codeBlockHeaderCheckbox.checked;
-    if (isGlobalSettings) {
-      globalSettings.codeBlockHeader = value;
-      saveGlobalSettings();
-    } else {
-      const note = getLoadedNote();
-      if (note) {
-        note.settings = note.settings || {};
-        note.settings.codeBlockHeader = value;
-        note.metadata.lastModified = Date.now();
-        sortNotes();
-        await saveNote(note);
-      }
-    }
+    await updateScopedSetting('codeBlockHeader', value);
     markdownEditor.showCodeBlockHeader = value;
   });
 
   // Choose whether Preview is directly editable or read-only. Both options
   // use the same WYSIWYG renderer so their layout and theme remain identical.
-  wysiwygPreviewCheckbox.addEventListener('change', () => {
-    globalSettings.wysiwygPreview = wysiwygPreviewCheckbox.checked;
-    saveGlobalSettings();
-  });
+  bindGlobalCheckbox(wysiwygPreviewCheckbox, 'wysiwygPreview');
 
   // This keyboard interaction preference is global-only and applies to the
   // currently open editor immediately.
-  preventExtraEmptyParagraphsCheckbox.addEventListener('change', () => {
-    if (!isGlobalSettings) return;
-    const value = preventExtraEmptyParagraphsCheckbox.checked;
-    globalSettings.preventExtraEmptyParagraphs = value;
-    markdownEditor.preventExtraEmptyParagraphs = value;
-    saveGlobalSettings();
+  bindGlobalCheckbox(preventExtraEmptyParagraphsCheckbox, 'preventExtraEmptyParagraphs', {
+    onlyWhenGlobal: true,
+    onChange: (value) => {
+      markdownEditor.preventExtraEmptyParagraphs = value;
+    },
   });
 
-  // Legacy Markdown line break mode
-  legacyLineBreakModeCheckbox.addEventListener('change', () => {
-    globalSettings.legacyLineBreakMode = legacyLineBreakModeCheckbox.checked;
-    updateLegacyLineBreakControls();
-    saveGlobalSettings();
+  bindGlobalCheckbox(legacyLineBreakModeCheckbox, 'legacyLineBreakMode', {
+    onChange: () => updateLegacyLineBreakControls(),
   });
+  bindGlobalToggleButton(autoLineBreakButton, 'autoLineBreak', updateAutoLineBreakButton);
 
-  // Auto line break legacy toolbar button
-  autoLineBreakButton.addEventListener('click', () => {
-    globalSettings.autoLineBreak = !globalSettings.autoLineBreak;
-    updateAutoLineBreakButton();
-    saveGlobalSettings();
+  bindGlobalCheckbox(showTildeReplacementButtonCheckbox, 'showTildeReplacementButton', {
+    onChange: () => updateTildeReplacementButton(),
   });
+  bindGlobalToggleButton(tildeReplacementButton, 'tildeReplacement', updateTildeReplacementButton);
 
-  // Tilde replacement toolbar visibility setting
-  showTildeReplacementButtonCheckbox.addEventListener('change', () => {
-    globalSettings.showTildeReplacementButton = showTildeReplacementButtonCheckbox.checked;
-    updateTildeReplacementButton();
-    saveGlobalSettings();
-  });
-
-  // Tilde replacement toolbar button
-  tildeReplacementButton.addEventListener('click', () => {
-    globalSettings.tildeReplacement = !globalSettings.tildeReplacement;
-    updateTildeReplacementButton();
-    saveGlobalSettings();
-  });
-
-  // Prevent used image deletion checkbox
-  preventUsedImageDeletionCheckbox.addEventListener('change', () => {
-      globalSettings.preventUsedImageDeletion = preventUsedImageDeletionCheckbox.checked;
-      saveGlobalSettings();
-  });
+  bindGlobalCheckbox(preventUsedImageDeletionCheckbox, 'preventUsedImageDeletion');
 }
 
 // Export functions

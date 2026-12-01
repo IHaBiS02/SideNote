@@ -1,24 +1,35 @@
 import { getAllFolders } from './database/tree.js';
 import { purgeItems } from './folders.js';
-import { folders, setFolders, applyTreeSnapshot } from './state.js';
-import type { TreeSnapshot } from './types.js';
-// Import all required modules  
 import {
   initDB,
   saveNote,
   getAllNoteSummaries,
   getDeletedImageIdsFromDB,
-  deleteNotePermanentlyDB,
   deleteImagePermanently,
 } from './database/index.js';
 import { THIRTY_DAYS_MS } from './constants.js';
 import { sortNotes } from './notes.js';
-import { applyFontSize, applyLineHeightSettings, applyMode, normalizeGlobalSettings, updateLegacyLineBreakControls, updateTildeReplacementButton } from './settings.js';
+import {
+  applyFontSize,
+  applyLineHeightSettings,
+  applyMode,
+  normalizeGlobalSettings,
+  updateLegacyLineBreakControls,
+  updateTildeReplacementButton,
+} from './settings.js';
 import { showListView } from './notes_view/index.js';
-import { deletedNotes, globalSettings, setNotes, setDeletedNotes, setGlobalSettings } from './state.js';
-// Import events initialization function
+import {
+  applyTreeSnapshot,
+  deletedNotes,
+  folders,
+  globalSettings,
+  setDeletedNotes,
+  setFolders,
+  setGlobalSettings,
+  setNotes,
+} from './state.js';
 import { initializeAllEvents } from './events/index.js';
-import type { GlobalSettings, Note } from './types.js';
+import type { GlobalSettings, ListItem, Note, TreeSnapshot } from './types.js';
 
 // === 애플리케이션 초기화 ===
 
@@ -83,17 +94,15 @@ async function loadAndMigrateData(): Promise<void> {
   // chrome.storage.local에서 IndexedDB로 일회성 마이그레이션
   if (loadedNotes || loadedDeletedNotes) {
     const allNotesToMigrate = (loadedNotes || []).concat(loadedDeletedNotes || []);
-    if (allNotesToMigrate.length > 0) {
-      try {
-        // 모든 노트를 IndexedDB로 이동
-        for (const note of allNotesToMigrate) {
-          await saveNote(note);
-        }
-        // 마이그레이션 완료 후 chrome.storage에서 삭제
-        await browser.storage.local.remove(['notes', 'deletedNotes']);
-      } catch (err) {
-        console.error("Failed to migrate notes to IndexedDB:", err);
+    try {
+      // 모든 노트를 IndexedDB로 이동
+      for (const note of allNotesToMigrate) {
+        await saveNote(note);
       }
+      // 마이그레이션 완료 후 chrome.storage에서 삭제
+      await browser.storage.local.remove(['notes', 'deletedNotes']);
+    } catch (err) {
+      console.error("Failed to migrate notes to IndexedDB:", err);
     }
   }
 
@@ -125,17 +134,18 @@ async function cleanupDeletedImages(): Promise<void> {
  * Deletes notes that have been in the recycle bin for more than 30 days.
  */
 async function cleanupDeletedNotes(): Promise<void> {
-    const thirtyDaysAgo = Date.now() - THIRTY_DAYS_MS; // 30일 전 타임스탬프
-    // 30일 이상 오래된 삭제 노트 찾기
-    const notesToDelete = deletedNotes.filter(
-      note => typeof note.metadata.deletedAt === 'number'
-        && note.metadata.deletedAt < thirtyDaysAgo,
-    );
-    const foldersToDelete = folders.filter(f => f.metadata.deletedAt && f.metadata.deletedAt < thirtyDaysAgo);
-    if (notesToDelete.length || foldersToDelete.length) {
-      await purgeItems([...notesToDelete, ...foldersToDelete].map(item => item.id));
-    }
-
+  const thirtyDaysAgo = Date.now() - THIRTY_DAYS_MS; // 30일 전 타임스탬프
+  const isExpired = (item: ListItem): boolean => (
+    typeof item.metadata.deletedAt === 'number'
+    && item.metadata.deletedAt < thirtyDaysAgo
+  );
+  // 30일 이상 오래된 삭제 노트·폴더 찾기
+  const expiredIds = [...deletedNotes, ...folders]
+    .filter(isExpired)
+    .map(item => item.id);
+  if (expiredIds.length > 0) {
+    await purgeItems(expiredIds);
+  }
 }
 
 if (!globalThis.__SIDENOTE_DISABLE_AUTO_BOOTSTRAP__) {

@@ -129,6 +129,39 @@ function extractImageIds(content: string): string[] {
   return Array.from(ids);  // Set을 배열로 변환하여 반환
 }
 
+/**
+ * Derives the default note title from the first line of Markdown content.
+ */
+function deriveDefaultNoteTitle(content: string): string {
+  const firstLine = content.trim().split('\n')[0];
+  return firstLine.substring(0, 30) || 'New Note';
+}
+
+/**
+ * Highlights source code to hljs HTML spans, returning null when highlighting
+ * is unavailable or the requested language is unrecognized.
+ */
+function highlightCodeToHtml(code: string, requestedLanguage: string): string | null {
+  if (
+    !globalThis.hljs?.highlight
+    || !globalThis.hljs?.highlightAuto
+    || !globalThis.hljs?.getLanguage
+  ) {
+    return null;
+  }
+
+  if (!requestedLanguage) {
+    return globalThis.hljs.highlightAuto(code).value;
+  }
+  if (globalThis.hljs.getLanguage(requestedLanguage)) {
+    return globalThis.hljs.highlight(code, {
+      language: requestedLanguage,
+      ignoreIllegals: true,
+    }).value;
+  }
+  return null;
+}
+
 // Export all functions
 export {
   createBlobUrlTracker,
@@ -139,5 +172,7 @@ export {
   getTimestamp,
   sanitizeFilename,
   downloadFile,
-  extractImageIds
+  extractImageIds,
+  deriveDefaultNoteTitle,
+  highlightCodeToHtml
 };

@@ -1,5 +1,4 @@
 import { createTreeArchive, importTreeArchive, isTreeArchive } from '../folder-archive.js';
-import { folders, setCurrentFolderId } from '../state.js';
 // Import DOM elements for import/export
 import {
   globalExportButton,
@@ -38,9 +37,11 @@ import {
 // Import state from state module
 import {
   notes,
+  folders,
   activeNoteId,
   getLoadedNote,
   hydrateNote,
+  setCurrentFolderId,
 } from '../state.js';
 import type { Note } from '../types.js';
 import { ensureJsZipLoaded } from '../vendor-loader.js';
@@ -117,34 +118,33 @@ async function exportCurrentNote({
     return;
   }
 
-  const sanitizedTitle = sanitizeFilename(note.title);
+  const sanitizedTitle = sanitizeFilename(note.title || '').trim() || 'note';
   const zip = await createSingleNoteArchive(note, { addTwoSpaceLineBreaks });
   const blob = await zip.generateAsync({ type: 'blob' });
   downloadFile(blob, `${sanitizedTitle}.${extension}`);
 }
 
-async function exportCurrentNoteAsHtml(): Promise<void> {
+async function exportCurrentNoteDocument(
+  formatLabel: 'HTML' | 'PDF',
+  exporter: (note: Note) => Promise<void>,
+): Promise<void> {
   const note = await loadCurrentNote();
   if (!note) return;
 
   try {
-    await downloadStandaloneNoteHtml(note);
+    await exporter(note);
   } catch (error) {
-    console.error('Failed to export note as HTML:', error);
-    alert('Failed to save this note as HTML. A referenced image may be missing.');
+    console.error(`Failed to export note as ${formatLabel}:`, error);
+    alert(`Failed to save this note as ${formatLabel}. A referenced image may be missing.`);
   }
 }
 
-async function exportCurrentNoteAsPdf(): Promise<void> {
-  const note = await loadCurrentNote();
-  if (!note) return;
+function exportCurrentNoteAsHtml(): Promise<void> {
+  return exportCurrentNoteDocument('HTML', downloadStandaloneNoteHtml);
+}
 
-  try {
-    await downloadStandaloneNotePdf(note);
-  } catch (error) {
-    console.error('Failed to export note as PDF:', error);
-    alert('Failed to save this note as PDF. A referenced image may be missing.');
-  }
+function exportCurrentNoteAsPdf(): Promise<void> {
+  return exportCurrentNoteDocument('PDF', downloadStandaloneNotePdf);
 }
 
 function keepDropdownBottomStable(
@@ -160,16 +160,30 @@ function addDropdownItem(
   dropdown: HTMLDivElement,
   text: string,
   onClick: ExportAction,
+  options: {
+    className?: string;
+    before?: Node;
+  } = {},
 ): HTMLDivElement {
   const item = document.createElement('div');
   item.textContent = text;
   item.tabIndex = 0;
+  if (options.className) {
+    item.classList.add(options.className);
+  }
   item.addEventListener('click', async (event) => {
     event.stopPropagation();
-    await onClick();
-    dropdown.remove();
+    try {
+      await onClick();
+    } finally {
+      dropdown.remove();
+    }
   });
-  dropdown.appendChild(item);
+  if (options.before) {
+    dropdown.insertBefore(item, options.before);
+  } else {
+    dropdown.appendChild(item);
+  }
   return item;
 }
 
@@ -190,22 +204,15 @@ function showZipLineBreakOptions(
     return;
   }
 
-  const addZipOption = (text: string, addTwoSpaceLineBreaks: boolean): void => {
-    const item = document.createElement('div');
-    item.textContent = text;
-    item.tabIndex = 0;
-    item.classList.add('export-zip-line-break-option');
-    item.addEventListener('click', async (event) => {
-      event.stopPropagation();
-      await exportZip(addTwoSpaceLineBreaks);
-      dropdown.remove();
-    });
-    dropdown.insertBefore(item, parentItem);
-  };
-
   keepDropdownBottomStable(dropdown, () => {
-    addZipOption('Export original', false);
-    addZipOption('Export with two-space line breaks', true);
+    addDropdownItem(dropdown, 'Export original', () => exportZip(false), {
+      className: 'export-zip-line-break-option',
+      before: parentItem,
+    });
+    addDropdownItem(dropdown, 'Export with two-space line breaks', () => exportZip(true), {
+      className: 'export-zip-line-break-option',
+      before: parentItem,
+    });
   });
 }
 
@@ -241,6 +248,89 @@ function showExportOptionsDropdown(
   if (dropdown) {
     positionDropdownNearButton(dropdown, button);
   }
+}
+
+function appendUniqueNotes(incoming: readonly Note[]): void {
+  const existingIds = new Set(notes.map(note => note.id));
+  for (const note of incoming) {
+    if (!existingIds.has(note.id)) {
+      notes.push(note);
+      existingIds.add(note.id);
+    }
+  }
+}
+
+async function handleGlobalImport(file: File): Promise<void> {
+  const lowerName = file.name.toLowerCase();
+  if (!lowerName.endsWith('.snote') && !lowerName.endsWith('.snotes')) {
+    throw new Error(`Unsupported import file extension: ${file.name}`);
+  }
+
+  await ensureJsZipLoaded();
+  const zip = await JSZip.loadAsync(file);
+
+  if (lowerName.endsWith('.snote')) {
+    const parsedNote = await parseSnote(zip);
+    const newNote = await saveParsedSnote(parsedNote, {
+      metadata: {
+        ...parsedNote.metadata,
+        lastModified: Date.now()
+      }
+    });
+    appendUniqueNotes([newNote]);
+  } else if (await isTreeArchive(zip)) {
+    await importTreeArchive(zip);
+  } else {
+    const parsedNotes = await parseSnotesArchive(zip);
+    const existingRootItems = [...notes, ...folders].filter(
+      item => !item.parentId && !item.metadata.deletedAt,
+    );
+    const newNotes = await saveImportedNotes(parsedNotes, existingRootItems);
+    appendUniqueNotes(newNotes);
+  }
+
+  setCurrentFolderId(null);
+  sortNotes();
+  renderNoteList();
+}
+
+async function handleActiveNoteImport(file: File): Promise<void> {
+  const note = await loadCurrentNote();
+  if (!note) return;
+
+  await ensureJsZipLoaded();
+  const zip = await JSZip.loadAsync(file);
+  const importedNote = await parseSnote(zip);
+
+  await saveParsedSnoteImages(importedNote);
+  note.title = importedNote.title;
+  note.content = importedNote.content;
+  note.settings = importedNote.settings;
+  note.metadata.lastModified = Date.now();
+  editorTitle.textContent = note.title;
+  markdownEditor.value = note.content;
+  sortNotes();
+  await saveNote(note);
+}
+
+function bindFileImportInput(
+  input: HTMLInputElement,
+  handler: (file: File) => Promise<void>,
+  label: 'file' | 'note',
+): void {
+  input.addEventListener('change', async () => {
+    const file = input.files?.[0];
+    if (!file) return;
+
+    try {
+      await handler(file);
+    } catch (error) {
+      console.error(`Error importing ${label}:`, error);
+      alert(`Failed to import ${label}. It may be corrupted or in the wrong format.`);
+    }
+
+    input.value = '';
+  });
 }
 
 function initializeImportExportEvents(): void {
@@ -293,78 +383,8 @@ function initializeImportExportEvents(): void {
     importNoteInput.click();
   });
 
-  // Global import file selection
-  globalImportInput.addEventListener('change', async (e) => {
-    const file = globalImportInput.files?.[0];
-    if (!file) {
-      return;
-    }
-
-    try {
-      await ensureJsZipLoaded();
-      const zip = await JSZip.loadAsync(file);
-      // Single note file (.snote)
-      if (file.name.endsWith('.snote')) {
-        const parsedNote = await parseSnote(zip);
-        const newNote = await saveParsedSnote(parsedNote, {
-          metadata: {
-            ...parsedNote.metadata,
-            lastModified: Date.now()
-          }
-        });
-        if (!notes.some(n => n.id === newNote.id)) notes.push(newNote);
-      } else if (file.name.endsWith('.snotes') && await isTreeArchive(zip)) {
-        await importTreeArchive(zip);
-      } else if (file.name.endsWith('.snotes')) {
-        // Multiple notes file (.snotes)
-        const parsedNotes = await parseSnotesArchive(zip);
-        const newNotes = await saveImportedNotes(parsedNotes, [...notes, ...folders].filter(item => !item.parentId && !item.metadata.deletedAt));
-        for (const note of newNotes) {
-          if (!notes.some(n => n.id === note.id)) notes.push(note);
-        }
-        
-      }
-      setCurrentFolderId(null);
-      sortNotes();
-      renderNoteList();
-    } catch (error) {
-      console.error('Error importing file:', error);
-      alert('Failed to import file. It may be corrupted or in the wrong format.');
-    }
-
-    globalImportInput.value = '';
-  });
-
-  // Import note file selection
-  importNoteInput.addEventListener('change', async (e) => {
-    const file = importNoteInput.files?.[0];
-    if (!file) {
-      return;
-    }
-    
-    try {
-      await ensureJsZipLoaded();
-      const zip = await JSZip.loadAsync(file);
-      const importedNote = await parseSnote(zip);
-      const note = getLoadedNote();
-      if (note) {
-        await saveParsedSnoteImages(importedNote);
-        note.title = importedNote.title;
-        note.content = importedNote.content;
-        note.settings = importedNote.settings;
-        note.metadata.lastModified = Date.now();
-        editorTitle.textContent = note.title;
-        markdownEditor.value = note.content;
-        sortNotes();
-        await saveNote(note);
-      }
-    } catch (error) {
-      console.error('Error importing note:', error);
-      alert('Failed to import note. It may be corrupted or in the wrong format.');
-    }
-
-    importNoteInput.value = '';
-  });
+  bindFileImportInput(globalImportInput, handleGlobalImport, 'file');
+  bindFileImportInput(importNoteInput, handleActiveNoteImport, 'note');
 }
 
 // Export functions

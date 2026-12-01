@@ -7,6 +7,7 @@ import {
 import { applyMode } from '../settings.js';
 import { goBack } from './navigation.js';
 import { closeImageModal } from '../notes_view/image-modal.js';
+import { closeImageManagerDropdowns } from '../notes_view/image-manager.js';
 
 // Import state from state module
 import {
@@ -27,29 +28,19 @@ function initializeGlobalEvents(): void {
   });
 
   // System theme change detection
-  window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', e => {
-      if (globalSettings.mode === 'system') {
-          applyMode('system');
-      }
+  window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
+    if (globalSettings.mode === 'system') {
+      applyMode('system');
+    }
   });
 
   // Close dropdowns in image management screen
   document.addEventListener('click', (e) => {
-      const target = e.target;
-      if (!(target instanceof Element)) return;
-      if (imageManagementView.style.display === 'block') {
-          // Close notes dropdown when clicking outside usage icon
-          const openNotesDropdown = document.querySelector('.notes-dropdown');
-          if (openNotesDropdown && !target.closest('.usage-icon')) {
-              openNotesDropdown.remove();
-          }
-          
-          // Close image title dropdown when clicking outside image name
-          const openImageTitleDropdown = document.querySelector('.image-title-dropdown');
-          if (openImageTitleDropdown && !target.closest('.image-name')) {
-              openImageTitleDropdown.remove();
-          }
-      }
+    const target = e.target;
+    if (!(target instanceof Element)) return;
+    if (imageManagementView.style.display === 'block') {
+      closeImageManagerDropdowns(target);
+    }
   });
 }
 

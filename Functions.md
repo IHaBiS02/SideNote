@@ -210,6 +210,9 @@ the Markdown schema remains fixed for document compatibility.
 
 - `createNoteSummary(note)`: Copies list/recycle metadata from a full note and
   intentionally omits Markdown content and note settings.
+- `mergeNoteSummary(note, summary)`: Merges updated summary metadata back into a
+  hydrated full note without leaking summary-only fields (`imageIds`) or stale
+  optional properties.
 - `isLoadedNote(entry)`: Narrows a `NoteListEntry` by checking for the full
   Markdown `content` field.
 
@@ -275,6 +278,8 @@ Image-related database operations:
 - `deleteImage(id)`: Marks an image as deleted in the database
 - `restoreImage(id)`: Restores a deleted image in the database
 - `deleteImagePermanently(id)`: Permanently deletes an image from the database
+- `deleteImagesPermanently(ids)`: Permanently deletes multiple images in one
+  database transaction
 - `getAllImageObjectsFromDB()`: Retrieves all image objects from the database
 - `getDeletedImageIdsFromDB(deletedBefore?)`: Uses the image `deletedAt` index
   and `openKeyCursor()` to retrieve deleted image primary keys without reading
@@ -318,6 +323,8 @@ Utility functions (all functions exported):
 - `sanitizeFilename(filename)`: Sanitizes a filename by replacing invalid characters
 - `downloadFile(blob, fileName)`: Downloads a file using blob URL
 - `extractImageIds(content)`: Extracts image IDs from markdown content
+- `deriveDefaultNoteTitle(content)`: Derives the default note title from the first line of Markdown content
+- `highlightCodeToHtml(code, language)`: Highlights code via `hljs` and returns HTML spans (or `null` when unavailable/unrecognized)
 
 ## src/text-processors.ts
 
@@ -664,6 +671,8 @@ The extension source uses TypeScript ES modules with explicit imports/exports;
 - `updateFolderDates(tree)`: Validates parents/cycles and derives folder dates bottom-up.
 - `planMove(tree, ids, sourceId, target, now)`: Validates and applies folder entry or parent exit to a transaction-local snapshot.
 - `batchTimestampCeiling(now, maximum, count)`: `max(now, maximum) + count + 1`; caller assigns `ceiling - index`.
+- `nextPinOrder(items)`: Computes the next pinned order value after existing pinned items.
+- `resolvePinnedOrder(pinned, orderedIds)`: Validates that `orderedIds` is a permutation of `pinned` and returns the ordered items or `null`.
 - `mutateTree(plan, additions)`: Commits tree edits, full-note mirrors, optional imported notes/images and reference cleanup atomically.
 - `getAllFolders()`: Reads folder metadata.
 - `applyTreeSnapshot(tree)`: Updates state from a completed transaction, retaining hydrated bodies.
@@ -685,8 +694,10 @@ The old single-record database CRUD helpers remain low-level note APIs.
 
 ### Shared action menu positioning (5.0.2)
 
-`src/ui-helpers.ts` exports `positionDropdownNearButton(dropdown, button)` and
-`setDropdownTop(dropdown, top)` for viewport-bounded placement. Export and folder
-creation menus share `.action-dropdown` styles and direct `div` rows, including
-light/dark backgrounds, borders, shadows, padding and hover/focus states. Folder
-creation is placed below the top button when there is insufficient room above.
+`src/ui-helpers.ts` exports `positionDropdownNearButton(dropdown, button)`,
+`setDropdownTop(dropdown, top)`, and `startInlineTitleEdit(options)` for
+viewport-bounded menu placement and shared inline heading editing (used by both
+note titles and folder headings). Export and folder creation menus share
+`.action-dropdown` styles and direct `div` rows, including light/dark
+backgrounds, borders, shadows, padding and hover/focus states. Folder creation
+is placed below the top button when there is insufficient room above.

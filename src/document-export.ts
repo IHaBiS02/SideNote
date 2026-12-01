@@ -1,8 +1,8 @@
 import { getImage } from './database/index.js';
 import { resolveEffectiveSettings } from './settings.js';
-import { downloadFile, sanitizeFilename } from './utils.js';
+import { downloadFile, highlightCodeToHtml, sanitizeFilename } from './utils.js';
 import { createNoteContentStyles } from './editor/note-content-styles.js';
-import type { GlobalSettings, Note } from './types.js';
+import type { GlobalSettings, Note, ThemeMode } from './types.js';
 import {
   ensureHtml2PdfLoaded,
   ensureMarkdownRenderersLoaded,
@@ -88,6 +88,33 @@ const STANDALONE_NOTE_CONTENT_CSS = createNoteContentStyles({
   tableAlignmentSource: 'align',
 });
 
+const DARK_THEME_VARIABLES = `
+    --export-background: #1e1e1e;
+    --export-color: #e0e0e0;
+    --export-border-color: #444444;
+    --export-list-marker-color: #a8a8a8;
+    --export-table-border-color: #ffffff;
+    --export-code-background: #2d2d2d;
+    --export-code-color: #abb2bf;
+    --export-code-header-background: #252525;
+    --export-code-header-color: #cccccc;
+    --export-link-color: #82aaff;
+    --export-link-visited-color: #c792ea;
+    --export-link-hover-color: #add8e6;
+    --export-link-active-color: #ffffff;
+    --export-inline-code-background: #333333;
+    --export-inline-code-border: #555555;
+    --export-checkbox-accent: #82aaff;
+    --export-hl-comment: #5c6370;
+    --export-hl-keyword: #c678dd;
+    --export-hl-name: #e06c75;
+    --export-hl-literal: #56b6c2;
+    --export-hl-string: #98c379;
+    --export-hl-number: #d19a66;
+    --export-hl-title: #61aeee;
+    --export-hl-built-in: #e6c07b;
+`;
+
 const STANDALONE_NOTE_CSS = `
   html.sidenote-export-document {
     color-scheme: light dark;
@@ -165,60 +192,10 @@ const STANDALONE_NOTE_CSS = `
     box-sizing: border-box;
   }
 
-  .sidenote-export[data-theme="dark"] {
-    --export-background: #1e1e1e;
-    --export-color: #e0e0e0;
-    --export-border-color: #444444;
-    --export-list-marker-color: #a8a8a8;
-    --export-table-border-color: #ffffff;
-    --export-code-background: #2d2d2d;
-    --export-code-color: #abb2bf;
-    --export-code-header-background: #252525;
-    --export-code-header-color: #cccccc;
-    --export-link-color: #82aaff;
-    --export-link-visited-color: #c792ea;
-    --export-link-hover-color: #add8e6;
-    --export-link-active-color: #ffffff;
-    --export-inline-code-background: #333333;
-    --export-inline-code-border: #555555;
-    --export-checkbox-accent: #82aaff;
-    --export-hl-comment: #5c6370;
-    --export-hl-keyword: #c678dd;
-    --export-hl-name: #e06c75;
-    --export-hl-literal: #56b6c2;
-    --export-hl-string: #98c379;
-    --export-hl-number: #d19a66;
-    --export-hl-title: #61aeee;
-    --export-hl-built-in: #e6c07b;
-  }
+  .sidenote-export[data-theme="dark"] {${DARK_THEME_VARIABLES}  }
 
   @media (prefers-color-scheme: dark) {
-    .sidenote-export[data-theme="system"] {
-      --export-background: #1e1e1e;
-      --export-color: #e0e0e0;
-      --export-border-color: #444444;
-      --export-list-marker-color: #a8a8a8;
-      --export-table-border-color: #ffffff;
-      --export-code-background: #2d2d2d;
-      --export-code-color: #abb2bf;
-      --export-code-header-background: #252525;
-      --export-code-header-color: #cccccc;
-      --export-link-color: #82aaff;
-      --export-link-visited-color: #c792ea;
-      --export-link-hover-color: #add8e6;
-      --export-link-active-color: #ffffff;
-      --export-inline-code-background: #333333;
-      --export-inline-code-border: #555555;
-      --export-checkbox-accent: #82aaff;
-      --export-hl-comment: #5c6370;
-      --export-hl-keyword: #c678dd;
-      --export-hl-name: #e06c75;
-      --export-hl-literal: #56b6c2;
-      --export-hl-string: #98c379;
-      --export-hl-number: #d19a66;
-      --export-hl-title: #61aeee;
-      --export-hl-built-in: #e6c07b;
-    }
+    .sidenote-export[data-theme="system"] {${DARK_THEME_VARIABLES}    }
   }
 
   .sidenote-export .note-title {
@@ -339,31 +316,28 @@ function escapeHtml(value: string): string {
     .replaceAll("'", '&#39;');
 }
 
+function normalizeExportThemeMode(mode: ThemeMode): ThemeMode {
+  return mode === 'dark' || mode === 'light' || mode === 'system' ? mode : 'system';
+}
+
 function blobToDataUrl(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
-    reader.addEventListener('load', () => resolve(String(reader.result)));
+    reader.addEventListener('load', () => resolve(String(reader.result)), { once: true });
     reader.addEventListener('error', () => {
       reject(reader.error || new Error('Could not read an embedded image'));
-    });
+    }, { once: true });
+    reader.addEventListener('abort', () => {
+      reject(new Error('Image reading was aborted'));
+    }, { once: true });
     reader.readAsDataURL(blob);
   });
 }
 
 function highlightCodeBlocks(root: ParentNode): void {
-  if (!globalThis.hljs?.highlight || !globalThis.hljs?.highlightAuto) return;
-
   root.querySelectorAll<HTMLElement>('pre > code').forEach((code) => {
     const language = LANGUAGE_CLASS_PATTERN.exec(code.className)?.[1] || '';
-    let highlighted = '';
-    if (language && globalThis.hljs.getLanguage(language)) {
-      highlighted = globalThis.hljs.highlight(code.textContent || '', {
-        language,
-        ignoreIllegals: true,
-      }).value;
-    } else if (!language) {
-      highlighted = globalThis.hljs.highlightAuto(code.textContent || '').value;
-    }
+    const highlighted = highlightCodeToHtml(code.textContent || '', language);
     if (!highlighted) return;
 
     code.innerHTML = DOMPurify.sanitize(highlighted, {
@@ -454,11 +428,23 @@ async function loadImageBlob(source: string): Promise<Blob | null> {
 
 async function embedImages(root: ParentNode): Promise<void> {
   const images = Array.from(root.querySelectorAll<HTMLImageElement>('img'));
+  const encodedBySource = new Map<string, Promise<string | null>>();
+
+  const resolveDataUrl = (source: string): Promise<string | null> => {
+    let pending = encodedBySource.get(source);
+    if (!pending) {
+      pending = loadImageBlob(source).then(blob => (blob ? blobToDataUrl(blob) : null));
+      encodedBySource.set(source, pending);
+    }
+    return pending;
+  };
+
   await Promise.all(images.map(async (image) => {
     const source = image.getAttribute('src') || '';
-    const blob = await loadImageBlob(source);
-    if (!blob) return;
-    image.src = await blobToDataUrl(blob);
+    const dataUrl = await resolveDataUrl(source);
+    if (dataUrl) {
+      image.src = dataUrl;
+    }
   }));
 }
 
@@ -520,14 +506,15 @@ function exportFilename(note: Note, extension: 'html' | 'pdf'): string {
 async function createStandaloneNoteHtml(note: Note): Promise<string> {
   await ensureMarkdownRenderersLoaded();
   const settings = resolveEffectiveSettings(note);
-  const article = await createExportArticle(note, settings, true);
+  const themeMode = normalizeExportThemeMode(settings.mode);
+  const article = await createExportArticle(note, { ...settings, mode: themeMode }, true);
   const title = escapeHtml(note.title || 'Untitled Note');
   const copyScript = article.querySelector('.copy-code-button')
     ? `\n<script>${STANDALONE_NOTE_SCRIPT}<\/script>`
     : '';
 
   return `<!doctype html>
-<html class="sidenote-export-document" lang="und" data-theme="${settings.mode}">
+<html class="sidenote-export-document" lang="und" data-theme="${themeMode}">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -535,7 +522,7 @@ async function createStandaloneNoteHtml(note: Note): Promise<string> {
   <title>${title}</title>
   <style>${STANDALONE_NOTE_CSS}</style>
 </head>
-<body class="sidenote-export-document" data-theme="${settings.mode}">
+<body class="sidenote-export-document" data-theme="${themeMode}">
 ${article.outerHTML}
 ${copyScript}
 </body>
@@ -556,17 +543,10 @@ function usesDarkExportTheme(settings: DocumentExportSettings): boolean {
   return Boolean(window.matchMedia?.('(prefers-color-scheme: dark)').matches);
 }
 
-async function createStandaloneNotePdf(note: Note): Promise<Blob> {
-  await Promise.all([
-    ensureMarkdownRenderersLoaded(),
-    ensureHtml2PdfLoaded(),
-  ]);
-  if (typeof html2pdf !== 'function') {
-    throw new Error('PDF export library is unavailable');
-  }
-
-  const settings = resolveEffectiveSettings(note);
-  const article = await createExportArticle(note, settings, false);
+async function withPdfStaging<T>(
+  article: HTMLElement,
+  render: (stagedArticle: HTMLElement) => Promise<T>,
+): Promise<T> {
   article.classList.add('pdf-render-root');
   article.style.width = '190mm';
   article.style.maxWidth = '190mm';
@@ -587,6 +567,23 @@ async function createStandaloneNotePdf(note: Note): Promise<Blob> {
   document.body.appendChild(staging);
 
   try {
+    return await render(article);
+  } finally {
+    staging.remove();
+    style.remove();
+  }
+}
+
+async function createStandaloneNotePdf(note: Note): Promise<Blob> {
+  await Promise.all([
+    ensureMarkdownRenderersLoaded(),
+    ensureHtml2PdfLoaded(),
+  ]);
+
+  const settings = resolveEffectiveSettings(note);
+  const article = await createExportArticle(note, settings, false);
+
+  return withPdfStaging(article, async (stagedArticle) => {
     const options: Html2PdfOptions = {
       margin: [10, 10, 10, 10],
       filename: exportFilename(note, 'pdf'),
@@ -603,7 +600,7 @@ async function createStandaloneNotePdf(note: Note): Promise<Blob> {
     };
     const result = await html2pdf()
       .set(options)
-      .from(article)
+      .from(stagedArticle)
       .toPdf()
       .outputPdf('blob');
 
@@ -611,10 +608,7 @@ async function createStandaloneNotePdf(note: Note): Promise<Blob> {
       throw new Error('PDF renderer did not return a Blob');
     }
     return result;
-  } finally {
-    staging.remove();
-    style.remove();
-  }
+  });
 }
 
 async function downloadStandaloneNotePdf(note: Note): Promise<void> {

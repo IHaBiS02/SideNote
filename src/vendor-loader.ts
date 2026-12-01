@@ -12,8 +12,9 @@ function loadVendorScript(
   const existingPromise = loadingVendors.get(name);
   if (existingPromise) return existingPromise;
 
+  let script: HTMLScriptElement | undefined;
   const promise = new Promise<void>((resolve, reject) => {
-    const script = document.createElement('script');
+    script = document.createElement('script');
     script.src = source;
     script.async = true;
     script.dataset.sidenoteVendor = name;
@@ -29,9 +30,10 @@ function loadVendorScript(
     }, { once: true });
     document.head.appendChild(script);
   }).catch((error) => {
-    loadingVendors.delete(name);
-    document.querySelector(`script[data-sidenote-vendor="${name}"]`)?.remove();
+    script?.remove();
     throw error;
+  }).finally(() => {
+    loadingVendors.delete(name);
   });
 
   loadingVendors.set(name, promise);
@@ -61,9 +63,8 @@ async function ensureMarkdownRenderersLoaded(): Promise<void> {
   ]);
 }
 
-async function ensureHtml2PdfLoaded(): Promise<void> {
-  if (typeof globalThis.html2pdf === 'function') return;
-  await loadVendorScript(
+function ensureHtml2PdfLoaded(): Promise<void> {
+  return loadVendorScript(
     'html2pdf',
     'vendor/html2pdf.bundle.min.js',
     () => typeof globalThis.html2pdf === 'function',

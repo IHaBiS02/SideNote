@@ -50,6 +50,16 @@ export const ignoreEnterInEmptyTopLevelParagraph: Command = (state) => {
   );
 };
 
+export const insertSoftBreak: Command = (state, dispatch) => {
+  const softBreak = state.schema.nodes.soft_break;
+  const { $from, $to } = state.selection;
+  if (!softBreak || !$from.sameParent($to) || !$from.parent.inlineContent) return false;
+  if (dispatch) {
+    dispatch(state.tr.replaceSelectionWith(softBreak.create()).scrollIntoView());
+  }
+  return true;
+};
+
 export const standardCommands: Record<string, EditorCommand> = {
   undo: fromProseMirrorCommand(undo),
   redo: fromProseMirrorCommand(redo),

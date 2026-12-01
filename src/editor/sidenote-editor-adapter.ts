@@ -5,6 +5,7 @@ import {
 } from '../settings.js';
 import { globalSettings } from '../state.js';
 import { processPastedText } from '../text-processors.js';
+import { highlightCodeToHtml } from '../utils.js';
 import { markdownEditor } from '../dom.js';
 import { createNoteContentStyles } from './note-content-styles.js';
 import type {
@@ -18,25 +19,8 @@ function highlightCode(
   code: string,
   requestedLanguage: string,
 ): CodeHighlightToken[] {
-  if (
-    !globalThis.hljs?.highlight
-    || !globalThis.hljs?.highlightAuto
-    || !globalThis.hljs?.getLanguage
-  ) {
-    return [];
-  }
-
-  let highlighted: string;
-  if (!requestedLanguage) {
-    highlighted = globalThis.hljs.highlightAuto(code).value;
-  } else if (globalThis.hljs.getLanguage(requestedLanguage)) {
-    highlighted = globalThis.hljs.highlight(code, {
-      language: requestedLanguage,
-      ignoreIllegals: true
-    }).value;
-  } else {
-    return [];
-  }
+  const highlighted = highlightCodeToHtml(code, requestedLanguage);
+  if (!highlighted) return [];
   const template = document.createElement('template');
   template.innerHTML = highlighted;
   const ranges: CodeHighlightToken[] = [];
@@ -203,12 +187,9 @@ const SIDENOTE_EDITOR_THEME = `
   }
 
   .source-editor {
-    font-family: var(--editor-code-font-family);
-  }
-
-  .source-editor {
     min-height: 100%;
     padding: var(--editor-padding);
+    font-family: var(--editor-code-font-family);
     line-height: var(--editor-source-line-height);
     white-space: pre-wrap;
     overflow-wrap: anywhere;

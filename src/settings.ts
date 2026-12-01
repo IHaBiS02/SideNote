@@ -75,11 +75,14 @@ function normalizeGlobalSettings(settings: Partial<GlobalSettings> = {}): Global
   return normalizedSettings;
 }
 
-function normalizeLineHeight(value: unknown, fallback = DEFAULT_LINE_HEIGHT): number {
+function clampFiniteNumber(value: unknown, min: number, max: number, fallback: number): number {
   const numericValue = typeof value === 'number' ? value : Number(value);
   if (!Number.isFinite(numericValue)) return fallback;
+  return Math.min(max, Math.max(min, numericValue));
+}
 
-  const clampedValue = Math.min(MAX_LINE_HEIGHT, Math.max(MIN_LINE_HEIGHT, numericValue));
+function normalizeLineHeight(value: unknown, fallback = DEFAULT_LINE_HEIGHT): number {
+  const clampedValue = clampFiniteNumber(value, MIN_LINE_HEIGHT, MAX_LINE_HEIGHT, fallback);
   return Math.round(clampedValue * 10) / 10;
 }
 
@@ -87,12 +90,11 @@ function normalizePinnedNoteDragDelay(
   value: unknown,
   fallback = DEFAULT_PINNED_NOTE_DRAG_DELAY_MS,
 ): number {
-  const numericValue = typeof value === 'number' ? value : Number(value);
-  if (!Number.isFinite(numericValue)) return fallback;
-
-  return Math.round(Math.min(
+  return Math.round(clampFiniteNumber(
+    value,
+    MIN_PINNED_NOTE_DRAG_DELAY_MS,
     MAX_PINNED_NOTE_DRAG_DELAY_MS,
-    Math.max(MIN_PINNED_NOTE_DRAG_DELAY_MS, numericValue),
+    fallback,
   ));
 }
 
@@ -198,15 +200,18 @@ function applyLineHeightSettings(
   applyCodeLineHeight(settings.codeLineHeight);
 }
 
+function isDarkThemeMode(mode: ThemeMode): boolean {
+  if (mode === 'dark') return true;
+  return mode === 'system'
+    && Boolean(window.matchMedia?.('(prefers-color-scheme: dark)').matches);
+}
+
 /**
  * Applies the color mode to the document body.
  * @param {string} mode The color mode to apply.
  */
 function applyMode(mode: ThemeMode): void {
-  const followsDarkSystemTheme =
-    mode === 'system'
-    && Boolean(window.matchMedia?.('(prefers-color-scheme: dark)').matches);
-  document.body.classList.toggle('dark-mode', mode === 'dark' || followsDarkSystemTheme);
+  document.body.classList.toggle('dark-mode', isDarkThemeMode(mode));
 }
 
 /**
@@ -214,9 +219,10 @@ function applyMode(mode: ThemeMode): void {
  */
 // === 버튼 상태 업데이트 함수 ===
 
-function updateAutoLineBreakButton(): void {
+function updateAutoLineBreakButton(
+  settings: GlobalSettings = normalizeGlobalSettings(globalSettings),
+): void {
   // 자동 줄바꿈 버튼 아이콘 및 툴팁 업데이트
-  const settings = normalizeGlobalSettings(globalSettings);
   autoLineBreakButton.hidden = !settings.legacyLineBreakMode;
   autoLineBreakButton.disabled = !settings.legacyLineBreakMode;
   autoLineBreakButton.textContent = settings.autoLineBreak ? '↩✅' : '↩❌';
@@ -226,19 +232,21 @@ function updateAutoLineBreakButton(): void {
 /**
  * Updates the tilde replacement checkbox state and title.
  */
-function updateTildeReplacementButton(): void {
+function updateTildeReplacementButton(
+  settings: GlobalSettings = normalizeGlobalSettings(globalSettings),
+): void {
   // 틸데(~) 자동 변환 버튼 아이콘 및 툴팁 업데이트
-  const settings = normalizeGlobalSettings(globalSettings);
   tildeReplacementButton.hidden = !settings.showTildeReplacementButton;
   tildeReplacementButton.disabled = !settings.showTildeReplacementButton;
   tildeReplacementButton.textContent = settings.tildeReplacement ? '~✅' : '~❌';
   tildeReplacementButton.title = settings.tildeReplacement ? 'Tilde Replacement Enabled' : 'Tilde Replacement Disabled';
 }
 
-function updateLegacyLineBreakControls(): void {
-  const settings = normalizeGlobalSettings(globalSettings);
+function updateLegacyLineBreakControls(
+  settings: GlobalSettings = normalizeGlobalSettings(globalSettings),
+): void {
   legacyLineBreakModeCheckbox.checked = settings.legacyLineBreakMode;
-  updateAutoLineBreakButton();
+  updateAutoLineBreakButton(settings);
 }
 
 function isCodeBlockHeaderEnabled(note?: Note | null): boolean {
@@ -252,39 +260,36 @@ function isCodeBlockHeaderEnabled(note?: Note | null): boolean {
  * @returns {boolean} True if form was populated, false if note not found.
  */
 function populateSettingsForm(isGlobal: boolean, note?: Note | null): boolean {
+  if (!isGlobal && !note) return false;
+
   const effectiveGlobalSettings = normalizeGlobalSettings(globalSettings);
   pinnedNoteDragDelayContainer.hidden = !isGlobal;
   preventExtraEmptyParagraphsContainer.hidden = !isGlobal;
+
+  let scopedSettings: GlobalSettings;
   if (isGlobal) {
-    titleSetting.value = effectiveGlobalSettings.title;
-    fontSizeSetting.value = String(effectiveGlobalSettings.fontSize);
-    lineHeightSetting.value = String(effectiveGlobalSettings.lineHeight);
-    sourceLineHeightSetting.value = String(effectiveGlobalSettings.sourceLineHeight);
-    codeLineHeightSetting.value = String(effectiveGlobalSettings.codeLineHeight);
-    pinnedNoteDragDelaySetting.value = String(
-      effectiveGlobalSettings.pinnedNoteDragDelayMs,
-    );
-    codeBlockHeaderCheckbox.checked = effectiveGlobalSettings.codeBlockHeader !== false;
+    scopedSettings = effectiveGlobalSettings;
+    pinnedNoteDragDelaySetting.value = String(effectiveGlobalSettings.pinnedNoteDragDelayMs);
   } else {
-    if (!note) return false;
-    note.settings = note.settings || {};
-    const effectiveNoteSettings = resolveEffectiveSettings(note);
-    setActiveNoteId(note.id);
-    titleSetting.value = effectiveNoteSettings.title;
-    fontSizeSetting.value = String(effectiveNoteSettings.fontSize);
-    lineHeightSetting.value = String(effectiveNoteSettings.lineHeight);
-    sourceLineHeightSetting.value = String(effectiveNoteSettings.sourceLineHeight);
-    codeLineHeightSetting.value = String(effectiveNoteSettings.codeLineHeight);
-    codeBlockHeaderCheckbox.checked = effectiveNoteSettings.codeBlockHeader !== false;
+    note!.settings = note!.settings || {};
+    scopedSettings = resolveEffectiveSettings(note);
+    setActiveNoteId(note!.id);
   }
+
+  titleSetting.value = scopedSettings.title;
+  fontSizeSetting.value = String(scopedSettings.fontSize);
+  lineHeightSetting.value = String(scopedSettings.lineHeight);
+  sourceLineHeightSetting.value = String(scopedSettings.sourceLineHeight);
+  codeLineHeightSetting.value = String(scopedSettings.codeLineHeight);
+  codeBlockHeaderCheckbox.checked = scopedSettings.codeBlockHeader !== false;
+
   wysiwygPreviewCheckbox.checked = effectiveGlobalSettings.wysiwygPreview !== false;
   preventExtraEmptyParagraphsCheckbox.checked =
     effectiveGlobalSettings.preventExtraEmptyParagraphs !== false;
   modeSetting.value = effectiveGlobalSettings.mode;
-  legacyLineBreakModeCheckbox.checked = effectiveGlobalSettings.legacyLineBreakMode;
   showTildeReplacementButtonCheckbox.checked = effectiveGlobalSettings.showTildeReplacementButton;
-  updateLegacyLineBreakControls();
-  updateTildeReplacementButton();
+  updateLegacyLineBreakControls(effectiveGlobalSettings);
+  updateTildeReplacementButton(effectiveGlobalSettings);
   preventUsedImageDeletionCheckbox.checked = effectiveGlobalSettings.preventUsedImageDeletion;
   return true;
 }
@@ -307,6 +312,7 @@ export {
   applySourceLineHeight,
   applyCodeLineHeight,
   applyLineHeightSettings,
+  isDarkThemeMode,
   applyMode,
   updateAutoLineBreakButton,
   updateTildeReplacementButton,
