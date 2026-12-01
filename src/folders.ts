@@ -9,16 +9,18 @@ export function visibleItems() { return children(currentTree(), currentFolderId)
 async function edit(plan: (tree: TreeSnapshot) => void): Promise<void> {
   applyTreeSnapshot(await mutateTree(plan));
 }
-export async function createFolder(title: string): Promise<void> {
+export async function createFolder(title: string): Promise<string> {
   const name = title.trim();
   if (!name) throw new Error('Enter a folder name');
   const parentId = currentFolderId;
+  const id = crypto.randomUUID();
   await edit(tree => {
     if (parentId && !tree.folders.some(f => f.id === parentId && !f.metadata.deletedAt)) throw new Error('Folder is missing');
     const now = Date.now();
-    tree.folders.push({ kind: 'folder', id: crypto.randomUUID(), parentId, title: name,
+    tree.folders.push({ kind: 'folder', id, parentId, title: name,
       isPinned: false, ownModifiedAt: now, metadata: { createdAt: now, lastModified: now } });
   });
+  return id;
 }
 export async function renameFolder(id: string, title: string): Promise<void> {
   if (!title.trim()) throw new Error('Enter a folder name');

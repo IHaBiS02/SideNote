@@ -668,7 +668,8 @@ The extension source uses TypeScript ES modules with explicit imports/exports;
 - `getAllFolders()`: Reads folder metadata.
 - `applyTreeSnapshot(tree)`: Updates state from a completed transaction, retaining hydrated bodies.
 - `createFolder(title)`, `renameFolder(id, title)`: Create in the current folder or rename.
-  The UI creates `New Folder` without a prompt and edits names by double-clicking
+  `createFolder` resolves to the new folder ID. The UI creates `New Folder` without a
+  prompt, opens it through `openFolder`, and edits names by double-clicking
   the open folder heading. `editFolderTitle()` replaces the heading with the shared
   `.title-input` (as note title editing does), then restores the heading.
   Enter/Escape/blur saves nonempty changes once.

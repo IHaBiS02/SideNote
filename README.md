@@ -4,7 +4,7 @@ A simple notes browser extension that provides a note-taking interface in the br
 
 ## Features
 
-- **Nested Folders**: Right-click `+` and choose Create Folder to create `New Folder` immediately.
+- **Nested Folders**: Right-click `+` and choose Create Folder to create `New Folder` immediately and open it.
   Open the folder and double-click its heading to rename it inline; Enter, Escape,
   or blur saves a nonempty name. Right-click the folder back button to open the
   shared navigation history; left-click moves up one folder. Notes and folders share

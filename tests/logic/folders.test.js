@@ -97,7 +97,7 @@ describe('folder moves and storage', () => {
     fs = await getAllFolders(); expect(fs.map(f => f.metadata.lastModified)).toEqual([1200, 1200]);
   });
   it('creates empty folders in the current parent and rejects whitespace names', async () => {
-    await createFolder(' A '); const a = folders[0]; setCurrentFolderId(a.id);
+    const aId = await createFolder(' A '); const a = folders[0]; expect(aId).toBe(a.id); setCurrentFolderId(a.id);
     await createFolder('B'); expect(folders.find(f => f.title === 'B').parentId).toBe(a.id);
     expect(a.metadata.lastModified).toBe(a.metadata.createdAt);
     await expect(createFolder('   ')).rejects.toThrow();

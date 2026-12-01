@@ -163,7 +163,7 @@ function initializeNoteListClickDelegation(): void {
       item.addEventListener('click', event => {
         event.stopPropagation();
         menu.remove();
-        void runListAction(() => createFolder('New Folder'));
+        void runListAction(async () => openFolder(await createFolder('New Folder')));
       });
       item.addEventListener('keydown', event => {
         if (event.key === 'Enter' || event.key === ' ') {

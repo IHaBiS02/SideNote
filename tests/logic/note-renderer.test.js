@@ -182,18 +182,21 @@ describe('note list renderer', () => {
     expect(mocks.showListView).toHaveBeenCalledTimes(2);
   });
 
-  it('creates New Folder immediately without prompting or adding a rename control', async () => {
+  it('creates New Folder immediately, opens it, and adds no prompt or rename control', async () => {
     const state = await import('../../src/state.js');
     state.setFolders([{ ...summary('folder', 'New Folder'), kind: 'folder', parentId: null, ownModifiedAt: 1 }]);
+    mocks.createFolder.mockResolvedValueOnce('folder');
     const prompt = vi.spyOn(window, 'prompt');
     const { renderNoteList } = await import('../../src/notes_view/note-renderer.js');
     renderNoteList();
     document.getElementById('new-note-button').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
     document.querySelector('.folder-create-menu > div').click();
     await vi.waitFor(() => expect(mocks.createFolder).toHaveBeenCalledWith('New Folder'));
+    await vi.waitFor(() => expect(state.currentFolderId).toBe('folder'));
+    expect(mocks.showListView).toHaveBeenCalled();
+    expect(document.getElementById('notes-list-title').textContent).toBe('New Folder');
     expect(prompt).not.toHaveBeenCalled();
     expect(document.querySelector('.rename-folder-icon')).toBeNull();
-    expect(document.querySelectorAll('[data-kind="folder"] .button-container button')).toHaveLength(2);
     prompt.mockRestore();
   });
 
